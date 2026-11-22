@@ -58,7 +58,8 @@ For each queued file, in name order:
 3. Add the notes in one `addNotes` call: `modelName: "Basic"`, fields Front/Back, tags `["auto-sync", "<file name>"]` (same tags for both sources), options `{"allowDuplicate": false}` so a retried or re-dropped file can never produce duplicate notes.
 4. Verify: the number of successfully added notes must equal the number of parsed cards.
    - All succeeded → the file is imported; `mv` it to `~/anki-card/processed/`.
-   - Anything failed or skipped (including duplicate rejections) → log the per-file details, leave the file in `inbox/`, and do NOT delete that file from Drive.
+   - Every note rejected as a duplicate → the cards are already in Anki; the file's purpose is fulfilled. `mv` it to `~/anki-card/processed/` and log `WARN | import | <file> | all <N> notes already present (duplicates); moved to processed` — never a FAIL, so a re-run does not repeat the noise.
+   - Anything else failed or skipped (including a mix of added and duplicate-rejected) → log the per-file details, leave the file in `inbox/`, and do NOT delete that file from Drive.
 5. If AnkiConnect is entirely unreachable (fallback path from Step 0): stage instead of import. Leave the files in `inbox/`, and append a log line telling the user the manual-import path: open Anki → File → Import → select the file in `~/anki-card/inbox/`, field separator `|` or `;` as described above. No Drive deletion happens until a successful AnkiConnect import.
 
 ### Step 2b — Why the fallback keeps files
@@ -94,7 +95,7 @@ Failure lines:
 2026-11-08T18:00:05 | RUN | end | imported 0; failed 1
 ```
 
-Always include: timestamp, level (`OK` / `FAIL` / `WARN`), step, and a concrete reason. A run with nothing to do is `OK | no new cards`, not a failure.
+Always include: timestamp from `date -Is` (ISO 8601 with offset), level (`OK` / `FAIL` / `WARN`), step, and a concrete reason. A run with nothing to do is `OK | no new cards`, not a failure.
 
 ## Ordering rule (and why it exists)
 
