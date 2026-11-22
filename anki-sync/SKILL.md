@@ -55,12 +55,12 @@ For each queued file, in name order:
 
 1. Parse it: one card per line. If a line contains `;`, the semicolon separates fields (math card); otherwise `|` does (non-math card). The first segment is the question (Front); all remaining segments joined with `\n\n` form the answer (Back). Keep field text verbatim — never reformat math, HTML tags, or timestamps.
 2. Create a deck named after the file (the file name without extension) if it does not exist (`createDeck`).
-3. Add the notes in one `addNotes` call: `modelName: "Basic"`, fields Front/Back, tags `["auto-sync", "<file name>"]` (same tags for both sources), options `{"allowDuplicate": false}` so a retried or re-dropped file can never produce duplicate notes.
-4. Verify: the number of successfully added notes must equal the number of parsed cards.
-   - All succeeded → the file is imported; `mv` it to `~/anki-card/processed/`.
-   - Every note rejected as a duplicate → the cards are already in Anki; the file's purpose is fulfilled. `mv` it to `~/anki-card/processed/` and log `WARN | import | <file> | all <N> notes already present (duplicates); moved to processed` — never a FAIL, so a re-run does not repeat the noise.
-   - Anything else failed or skipped (including a mix of added and duplicate-rejected) → log the per-file details, leave the file in `inbox/`, and do NOT delete that file from Drive.
-5. If AnkiConnect is entirely unreachable (fallback path from Step 0): stage instead of import. Leave the files in `inbox/`, and append a log line telling the user the manual-import path: open Anki → File → Import → select the file in `~/anki-card/inbox/`, field separator `|` or `;` as described above. No Drive deletion happens until a successful AnkiConnect import.
+3. Probe duplicates first with `canAddNotes` for all parsed notes: an `addNotes` batch that contains any duplicate gets rejected in full by some AnkiConnect builds, so one duplicate card would silently lose every other card in the file. A note reported not-addable already exists in the collection (same Front) — that card is already synced; it is not a failure.
+4. Add the notes that `canAddNotes` accepted, in one `addNotes` call: `modelName: "Basic"`, fields Front/Back, tags `["auto-sync", "<file name>"]` (same tags for both sources). A retried or re-dropped file can never produce duplicate notes — the step-3 probe removed everything Anki already holds.
+5. Verify: the number of successfully added notes must equal the number of addable notes from step 3.
+   - Match → every card the file holds is now inside Anki (added this run, or already present). The file is imported: `mv` it to `~/anki-card/processed/`. Log `OK` when nothing was skipped; log `WARN | import | <file> | <N> added, <M> already present (duplicates); moved to processed` when some were. A file whose notes are ALL duplicates has 0 added of 0 addable — same rule: move to `processed/`, log `WARN`, never `FAIL`.
+   - Anything else failed (a genuine add error, not a duplicate) → log the per-file details, leave the file in `inbox/`, and do NOT delete that file from Drive.
+6. If AnkiConnect is entirely unreachable (fallback path from Step 0): stage instead of import. Leave the files in `inbox/`, and append a log line telling the user the manual-import path: open Anki → File → Import → select the file in `~/anki-card/inbox/`, field separator `|` or `;` as described above. No Drive deletion happens until a successful AnkiConnect import.
 
 ### Step 2b — Why the fallback keeps files
 
