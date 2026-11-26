@@ -181,11 +181,11 @@ once-per-session bootstrap that loads recent working state, then an escalation l
 answer after it.
 
 ### Bootstrap: on the first retrieval, read the three most recent session digests
-
+ ALWAYS RUN it first, to the context form recent sessions
 The injected index shows each session digest as one truncated line — enough to know a session
 existed, not enough to know where its work stopped. On the **first context retrieval of a session**,
 load the three most recent digests in full before answering from memory:
-
+1. **Read the AGENTS.md first** 
 1. **Collect session IDs, newest first.** The injected index lists up to five recent digest rows
    (`session=<id> <topic> <date>`); take the three newest IDs. If the index is absent or shows fewer
    than three sessions, enumerate all stored digests first with `kilo_memory_recall`
@@ -210,7 +210,7 @@ Do the bootstrap once per session; later retrievals go straight to the ladder.
    keys/topics via catalog and recall by exact wording.
 4. **`mode: "digest"` (+ `sessionID`)** for continuity questions later in the session — "where did
    we stop", "what were we doing" about session X. Pass the `sessionID` the index or catalog row
-   points to; never the active session's ID.
+   points to; never the active session's ID.  ALWAYS RUN it first, to the context form recent sessions
 5. **`kilo_local_recall` `mode: "read"`** only if the digest is too thin and full transcript detail
    is genuinely required. It is heavier, but it is the only record of what was actually said — keep
    it as the fallback, do not replace it with digest retrieval.
