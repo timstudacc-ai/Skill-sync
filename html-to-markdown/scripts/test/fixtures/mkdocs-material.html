@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.1">
+<title>Integrating VIO - Nav2 Documentation</title>
+</head>
+<body>
+<div class="md-container">
+<nav class="md-tabs" aria-label="Tabs"><ul><li><a href="../../">Home</a></li><li><a href="../">Tutorials</a></li></ul></nav>
+<div class="md-grid">
+<nav class="md-sidebar md-sidebar--primary" aria-label="Sidebar">
+<ul class="md-nav__list">
+<li class="md-nav__item"><a class="md-nav__link" href="../general_tutorials/">Sidebar marker zz-sidebar-junk</a></li>
+</ul>
+</nav>
+<div class="md-content" data-md-component="content">
+<article role="main" class="md-content__inner md-typeset">
+<h1 id="integrating-vio">Integrating VIO</h1>
+<p>VIO fuses wheel odometry with an inertial measurement unit so that Nav2 can localize a robot without relying on GPS.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Keep this note paragraph marker zz-note-kept.</p>
+</div>
+<div class="tabbed-set" data-tabs="1:2">
+<input id="__tab_1_1" type="radio" name="__tab_1" checked><label for="__tab_1_1">ROS 2</label>
+<div class="tabbed-content">
+<pre><code class="language-yaml">amcl:
+  ros__parameters:
+    zz_yaml_tab_marker: true
+</code></pre>
+</div>
+<input id="__tab_1_2" type="radio" name="__tab_1"><label for="__tab_1_2">Legacy</label>
+<div class="tabbed-content" style="display:none">
+<pre><code class="language-bash">echo zz_hidden_tab_marker
+ros2 launch nav2_bringup bringup_launch.py
+</code></pre>
+</div>
+</div>
+<h2 id="next-steps">Next steps</h2>
+<p>Continue with the following tutorial once the pipeline parameters are configured and validated on the robot.</p>
+</article>
+</div>
+</div>
+<a class="md-footer-prev" href="../">zz-footer-prev-junk</a>
+<footer class="md-footer"><div class="md-footer-meta">zz-footer-meta-junk</div></footer>
+</div>
+</body>
+</html>
