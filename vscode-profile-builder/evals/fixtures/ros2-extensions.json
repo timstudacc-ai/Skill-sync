@@ -1,0 +1,62 @@
+[
+  {
+    "identifier": { "id": "ms-iot.vscode-ros" },
+    "version": "0.9.6"
+  },
+  {
+    "identifier": { "id": "ms-vscode.cpptools" },
+    "version": "1.28.3"
+  },
+  {
+    "identifier": { "id": "ms-vscode.cmake-tools" },
+    "version": "1.21.36"
+  },
+  {
+    "identifier": { "id": "twxs.cmake" },
+    "version": "0.0.17"
+  },
+  {
+    "identifier": { "id": "ms-python.python" },
+    "version": "2025.14.0"
+  },
+  {
+    "identifier": { "id": "ms-python.vscode-pylance" },
+    "version": "2025.9.1"
+  },
+  {
+    "identifier": { "id": "ms-python.debugpy" },
+    "version": "2025.14.0"
+  },
+  {
+    "identifier": { "id": "ms-vscode-remote.remote-ssh" },
+    "version": "0.120.0"
+  },
+  {
+    "identifier": { "id": "ms-azuretools.vscode-docker" },
+    "version": "2.0.0"
+  },
+  {
+    "identifier": { "id": "eamodio.gitlens" },
+    "version": "17.6.2"
+  },
+  {
+    "identifier": { "id": "charliermarsh.ruff" },
+    "version": "2025.28.0"
+  },
+  {
+    "identifier": { "id": "nordic-semiconductor.nrf-connect" },
+    "version": "2025.10.0"
+  },
+  {
+    "identifier": { "id": "ms-toolsai.jupyter" },
+    "version": "2025.9.0"
+  },
+  {
+    "identifier": { "id": "formulahendry.code-runner" },
+    "version": "0.12.2"
+  },
+  {
+    "identifier": { "id": "MS-PYTHON.PYTHON" },
+    "version": "2025.14.0"
+  }
+]

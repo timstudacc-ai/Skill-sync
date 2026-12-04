@@ -1,0 +1,29 @@
+{
+  "skill_name": "vscode-profile-builder",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Read the VS Code inventory at evals/fixtures/ros2-extensions.json instead of the default inventory path. Build a full ROS 2 profile named ROS 2 and provide a Bash provisioning script. This is an audit-only request, so do not run the installer. Include the general development tools and reconcile the duplicate Python entry.",
+      "expected_output": "A three-bucket audit with 14 unique extensions and one duplicate removed, a deduplicated full-profile list containing ROS 2, C++, CMake, Python, remote, container, Git, and applicable Python quality tools, unrelated embedded and Jupyter tools reassigned, and a Bash loop whose IDs exactly match the final profile list.",
+      "files": [
+        "evals/fixtures/ros2-extensions.json"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Use evals/fixtures/nrf-extensions.json as the extension inventory. I need a minimal nRF Connect SDK profile named nRF Firmware and a PowerShell installation script. Audit only, do not install anything. Keep general utilities visible in the audit but omit them from this minimal profile.",
+      "expected_output": "A minimal nRF Connect SDK selection with Nordic, C++, CMake, debugging, and required runtime support as applicable, general tools identified but excluded from the final list by scope, ESP-IDF and ROS tools reassigned, and a PowerShell loop containing only domain-essential IDs.",
+      "files": [
+        "evals/fixtures/nrf-extensions.json"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Read evals/fixtures/web-extensions.json and curate a full TypeScript Node.js backend profile named Web Backend. Provide the Bash commands but do not execute them. There is an extension named example.publisher.unknown-tool whose purpose is not documented; do not guess what it does.",
+      "expected_output": "A full TypeScript and Node.js profile with relevant linting, formatting, remote, container, and Git tools, case-insensitive deduplication of Prettier, unrelated Python and embedded tools reassigned, the unknown extension excluded with a needs-review explanation, and no unsupported conflict claims.",
+      "files": [
+        "evals/fixtures/web-extensions.json"
+      ]
+    }
+  ]
+}

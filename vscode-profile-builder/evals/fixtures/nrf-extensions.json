@@ -1,0 +1,32 @@
+[
+  {
+    "identifier": { "id": "nordic-semiconductor.nrf-connect" }
+  },
+  {
+    "identifier": { "id": "marus25.cortex-debug" }
+  },
+  {
+    "identifier": { "id": "ms-vscode.cpptools" }
+  },
+  {
+    "identifier": { "id": "ms-vscode.cmake-tools" }
+  },
+  {
+    "identifier": { "id": "ms-python.python" }
+  },
+  {
+    "identifier": { "id": "espressif.esp-idf-extension" }
+  },
+  {
+    "identifier": { "id": "ms-azuretools.vscode-docker" }
+  },
+  {
+    "identifier": { "id": "eamodio.gitlens" }
+  },
+  {
+    "identifier": { "id": "ms-toolsai.jupyter" }
+  },
+  {
+    "identifier": { "id": "ms-iot.vscode-ros" }
+  }
+]

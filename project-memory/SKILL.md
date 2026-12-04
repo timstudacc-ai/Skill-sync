@@ -73,9 +73,8 @@ narrative belongs in the bank files it points to. Kilo loads `AGENTS.md` at sess
 - Atomic fact, one-line decision, constraint, command/path, correction → Layer 1
   (`kilo_memory_save`).
 - Narrative (design pattern, architecture description, long-form rationale, scope) → propose the
-  Layer 2 target file; write only after the user explicitly invokes this skill, approves the
-  change, and states the content. Then save a
-  compact Layer 1 pointer, e.g.
+  Layer 2 target file; write only via Procedure 4 (stale-aware human-in-the-loop update).
+  Then save a compact Layer 1 pointer, e.g.
   `event_bus_pattern :: Inter-task messaging uses the event bus; full pattern in .agents/memory-bank/systemPatterns.md#event-bus.`
   The pointer keeps the knowledge discoverable from memory without storing what memory cannot
   faithfully hold.
@@ -83,12 +82,17 @@ narrative belongs in the bank files it points to. Kilo loads `AGENTS.md` at sess
 
 ### Layer 2 write discipline
 
-Initialize or update Layer 2 only when the user explicitly invokes this skill, approves the
-operation, and specifies exactly what to add or change. No auto-capture writes repo files; do not
-refresh them speculatively after a task. This is stricter than Layer 1 (where auto-save and
-clearly-durable captures are normal) because Layer 2 files are versioned project truth — a wrong
-edit propagates to every future session and every clone. When editing, keep technical precision:
-exact names, masks, paths, commands.
+Initialize or update Layer 2 only via Procedure 4 (stale-aware human-in-the-loop update).
+No auto-capture writes repo files; do not refresh them speculatively after a task. This is
+stricter than Layer 1 (where auto-save and clearly-durable captures are normal) because
+Layer 2 files are versioned project truth — a wrong edit propagates to every future session
+and every clone. When editing, keep technical precision: exact names, masks, paths, commands.
+
+Long-term facts must be time-agnostic: architectural patterns, node/topic contracts,
+launch structure, key dependencies and their roles. Never store active facts in Layer 2 —
+no current commit hashes, no development logs, no "currently working on", no session
+progress. Active facts belong in Layer 1 digests only. Test for every Layer 2 line:
+"would this still be true and useful in six months?"
 
 ## The tools
 
@@ -172,7 +176,8 @@ invokes this skill and approves setting up the dual architecture:
 3. Use Kilo's built-in AGENTS.md init skill to investigate and draft a compact pointer file; do
    not invent a structure or write it until the user approves the exact content.
 4. Save a Layer 1 record pointing at the new layer, e.g.
-   `long_term_layer :: Long-term memory at .agents/memory-bank/ (projectbrief, techContext, systemPatterns) + AGENTS.md; updates explicit-approval only.`
+   `long_term_layer :: Long-term memory at .agents/memory-bank/ (projectbrief, techContext, systemPatterns) + AGENTS.md; updates via Procedure 4 only.`
+5. Save the `memory_baseline` record per Procedure 4 (current HEAD commit + branch).
 
 ## Procedure 2 — Retrieve context — MAIN procedure, prioritized
 
@@ -226,12 +231,11 @@ answer in the retrieved record. Cite the saved note rather than inventing ration
 
 - **New fact:** `remember` with concise `text` and a stable `key`.
 - **Narrative architecture/design-pattern request:** route it per "Dual memory architecture" —
-  a Layer 2 file plus a pointer record, not a crammed memory record. Layer 2 writes need explicit
-  user approval.
-- **Long-term fact change:** only after the user explicitly invokes this skill, approves the
-  change, and states exactly what to add or change — edit the named `.agents/memory-bank/` file
-  (or `AGENTS.md`, which is write-protected). Never update Layer 2 speculatively or on your own
-  initiative.
+  a Layer 2 file plus a pointer record, not a crammed memory record. All Layer 2 writes go
+  through Procedure 4.
+- **Long-term fact change:** via Procedure 4 only — baseline, diff, ask why, then edit the
+  named `.agents/memory-bank/` file (or `AGENTS.md`, which is write-protected) with exactly
+  the content the user stated. Never update Layer 2 speculatively or on your own initiative.
 - **Changed fact:** `remember` again with the **same key** — it upserts in place. This is why keys
   matter: a new key would create a parallel, conflicting record instead of updating.
 - **Prior memory is wrong/stale:** use `correct` (writes to `corrections.md`) so the correction is
@@ -242,23 +246,84 @@ answer in the retrieved record. Cite the saved note rather than inventing ration
   Explicit saves are not throttled. You do not need to duplicate what auto-save already captured;
   check `catalog` before re-saving.
 
-## Procedure 4 — Stale-check memory
+## Procedure 4 — Stale-aware update (baseline → diff → ask why → update)
 
-There is no single "stale" tool; staleness is a reconcile-and-correct workflow. Memory can drift
-because the repo changed after a note was saved.
+Memory drifts because the repo changed after a note was saved. Do not guess which memory is
+stale and do not update speculatively. Run these four steps in order, mirroring the
+`update-stale-docs` skill pattern. Use this procedure for Layer 1 reconciliation AND for any
+Layer 2 write (Layer 2 has no other write path).
 
-1. **Recall the relevant notes** (`search`/`typed`, or `catalog` to enumerate).
-2. **Verify against live state.** Read the actual files, run read-only `git status` / `git log`, or
-   inspect the current config the note describes. The repository is the source of truth.
-3. **Reconcile.** If a note contradicts current reality, `correct` it (or `forget` + `remember`).
-   Briefly tell the user which note was stale and what the current state is. If git history is newer
-   than the note, treat the repo as fresher.
-4. **Index looks stale/incomplete** (e.g. after manual edits to the source files): the user can run
-   `/memory rebuild` to regenerate the index from the `.md` sources. The agent does not hand-edit
+### Baseline record
+
+Long-term memory must carry its own baseline so an agent can detect drift without asking.
+Maintain one Layer 1 record with a stable key:
+
+- key: `memory_baseline`
+- text: `memory_baseline :: Memory last verified at <commit-hash> on <branch> (<date>); Layer 2 files: <file:commit-hash-or-clean>...`
+- Example: `memory_baseline :: Memory last verified at 47a198a on feature/camera_simulation (2026-12-02); Layer 2 files: AGENTS.md clean, systemPatterns.md clean, techContext.md clean.`
+
+Write it with `remember` (same key → upserts in place) at the end of every stale-aware
+update, and after every Procedure 1 seeding. It is active state — it lives in Layer 1
+only, never in Layer 2.
+
+### Step 1 — Establish the baseline
+
+1. Recall the `memory_baseline` record (`search` for `memory_baseline`, or `catalog`).
+2. If present: the baseline commit/branch is the last-verified point. Record it.
+3. If absent (memory never baselined): run `git log --oneline -20`, propose the most
+   likely last-valid commit (usually current HEAD, or the commit the memory content
+   best matches), and ask the user to confirm before proceeding.
+
+### Step 2 — Diff the baseline against the working tree
+
+1. Recall the relevant notes (`search`/`typed`, or `catalog` to enumerate).
+2. Diff the baseline against live state: `git diff <baseline-commit>..HEAD --stat` for the
+   overview, then the full diff of files the memory describes (entry points, launch files,
+   configs, defaults), plus `git status --short` for untracked changes and
+   `git branch --show-current` to detect a branch move.
+3. Read the current Layer 2 files (`AGENTS.md`, `.agents/memory-bank/*.md`) in full and
+   verify each memory note against the live files the note describes. The repository is
+   the source of truth; if git history is newer than the note, treat the repo as fresher.
+4. Summarize for the user: which notes still hold, which contradict live state, which
+   describe removed code. Keep the summary scoped to what changed since the baseline.
+
+### Step 3 — Ask why before writing
+
+Never infer intent from a diff. After presenting the summary, ask the user about each
+material drift (a few focused questions per round, via the `question` tool when
+available). Typical questions:
+
+- Changed wiring: memory says X owns this behavior but the code now shows Y — new
+  owner, temporary workaround, or machine/environment-specific?
+- Removed component: the code a note describes is gone — forget the note, or does it
+  document a pattern that should survive in Layer 2?
+- Split/duplicated config: what differs between the variants, and what one-line
+  reason should the saved note give?
+- Candidate Layer 2 promotion: a durable pattern emerged from the diff — which file
+  should hold it, and what exact wording?
+
+Respect corrections. If the user corrects a claim, fix the wording and do not reintroduce
+the rejected claim. If the user says a detail must stay out of memory, omit it. Layer 2
+edits additionally require the user to state the exact content.
+
+Do not proceed to Step 4 until the user has answered. No writes happen before this gate:
+the summary and the user's answers are the approval basis, not a blind sign-off.
+
+### Step 4 — Update and re-baseline
+
+1. **Layer 1:** `correct` stale notes (or `forget` + `remember` for replacements);
+   `remember` new durable facts with stable keys. Layer 1 deletions (forget/correct)
+   never touch repo files, so they need only the Step 3 answers — no further approval.
+2. **Layer 2:** edit the named bank file / `AGENTS.md` only with the exact content the
+   user stated in Step 3, then save/update the compact Layer 1 pointer record.
+3. **Re-baseline:** `remember` a fresh `memory_baseline` record at current HEAD/branch.
+4. **Index looks stale/incomplete** (e.g. after manual edits to the source files): the
+   user can run `/memory rebuild` to regenerate the index. The agent does not hand-edit
    `index.kmem` or `state.json`.
 
-Do not run a stale-check before routine commands or repo searches — only when a decision actually
-depends on a saved note being current.
+Do not run this procedure before routine commands or repo searches — only when the user
+invokes this skill to update memory, or when a decision actually depends on a saved note
+being current.
 
 ## What belongs in memory (and what does not)
 

@@ -1,0 +1,35 @@
+[
+  {
+    "identifier": { "id": "dbaeumer.vscode-eslint" }
+  },
+  {
+    "identifier": { "id": "esbenp.prettier-vscode" }
+  },
+  {
+    "identifier": { "id": "ms-vscode.vscode-typescript-next" }
+  },
+  {
+    "identifier": { "id": "ms-vscode-remote.remote-ssh" }
+  },
+  {
+    "identifier": { "id": "ms-azuretools.vscode-docker" }
+  },
+  {
+    "identifier": { "id": "eamodio.gitlens" }
+  },
+  {
+    "identifier": { "id": "ms-python.python" }
+  },
+  {
+    "identifier": { "id": "nordic-semiconductor.nrf-connect" }
+  },
+  {
+    "identifier": { "id": "formulahendry.code-runner" }
+  },
+  {
+    "identifier": { "id": "example.publisher.unknown-tool" }
+  },
+  {
+    "identifier": { "id": "ESBENP.PRETTIER-VSCODE" }
+  }
+]
