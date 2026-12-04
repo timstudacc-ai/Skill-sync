@@ -5,7 +5,7 @@ description: Creates content for corporate documentation, use it when the user a
 
 # Google Docs Report Creation
 
-Create corporate reports and documents through the Google Drive MCP server, following the company's report architecture and minimizing the number of MCP calls.
+reate corporate reports and documents with `gwscli`, following the company's report architecture and minimizing unnecessary Workspace API calls.
 
 ## When to use
 
@@ -17,11 +17,11 @@ Create corporate reports and documents through the Google Drive MCP server, foll
 
 ### 1. The working path: generate .docx locally, then upload (critical)
 
-**`createDocFromHTML` and `createGoogleDoc` are unreliable for real reports.** They fail with `Invalid JSON argument` when the content exceeds roughly 1750–1900 characters — the MCP bridge cannot parse a large JSON argument.
+**Use a local `.docx` and upload it with `gwscli`.** The CLI accepts a local file path and uploads it through Drive's resumable upload, avoiding large document payloads in command arguments.
 
-**The reliable path is:**
+**The required path is:**
 1. Generate a `.docx` file **locally** (python-docx) with proper headings, tables, and formatting.
-2. Upload it to Google Drive with `uploadFile(convertToGoogleFormat:true)` — the content streams from disk, bypassing the JSON argument limit entirely.
+2. Upload it with `gwscli drive create_file`, passing the local path and the DOCX content MIME type. Supported content is converted to a Google-native file by default.
 
 This produces a properly formatted Google Doc with native headings and real tables.
 
@@ -141,14 +141,14 @@ Sources: **Canyon "Verification of documents"** (22 Aug 2023) and **AL Handbook 
 
 ### Review workflow
 - Proofread before delivery; **check the review-rule checklist** (heading dots, caption alignments, caption zero-indent, no glossary captions, no terminal periods in glossary definitions/expansions, bidirectional glossary coverage, real lists, clean cell indents) — these are the items reviewers flagged.
-- Verify structure and formatting via `readGoogleDoc` after upload.
-- The document then goes through the Google Docs **approval request** flow: approval locks the file; re-request approval after any post-approval edit.
+- Verify structure and formatting via `gwscli docs read_doc` after upload.
+- Complete the Google Docs **approval request** flow in the Docs UI: approval locks the file; request approval again after any post-approval edit. The current gwscli Docs commands cover reading and batch updates, not approval requests.
 
 ## Workflow
 
 ### Step 1. Reconnaissance
-1. Search Google Drive for an existing template or unfinished document (`search`).
-2. Read its current content (`readGoogleDoc`).
+1. Search Google Drive for an existing template or unfinished document with `gwscli drive search_files --query="title contains 'keyword'"`.
+2. Read its current content with `gwscli docs read_doc --documentId="<file-id>"`.
 3. If the user references the AL Handbook or report examples, locate and consult them from the `docs_refference` folder.
 
 ### Step 2. Prepare content LOCALLY
@@ -159,26 +159,24 @@ Sources: **Canyon "Verification of documents"** (22 Aug 2023) and **AL Handbook 
 ### Step 3. Generate and upload the document
 1. Create a local script (or adapt the test template) calling `new_document()`, `add_table()`, etc.
 2. Run with `uv run --with python-docx` to produce the `.docx`.
-3. Upload with `uploadFile`:
-   ```json
-   {
-     "localPath": "/path/to/report.docx",
-     "name": "Report title",
-     "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-     "convertToGoogleFormat": true
-   }
+3. Upload with `gwscli drive create_file`:
+   ```bash
+   gwscli drive create_file \
+     --title="Report title" \
+     --contentMimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" \
+     --filePath="/path/to/report.docx"
    ```
-   **Always pass `mimeType` explicitly** — without it the MCP server may misdetect the type and refuse conversion.
+   `--contentMimeType` is required for uploads and must identify the local file's content type. Conversion to a Google-native format is enabled by default; do **not** pass `--disableConversionToGoogleType`. The command returns a Drive file object; use its `id` as the document ID for verification. Add `--parentId="<folder-id>"` when the report belongs in a specific Drive folder.
 
 ### Step 4. Verification
-- Read the result (`readGoogleDoc`) and verify structure/formatting against the review-rule checklist.
+- Read the result with `gwscli docs read_doc --documentId="<file-id>"` and verify structure/formatting against the review-rule checklist.
 - Pass to the user for review.
 
 ## Notes
 
-- **Never** build a long document with `createDocFromHTML` or `createGoogleDoc` — they fail on large content. Use the .docx + upload path.
-- **Anti-pattern: per-cell MCP table calls.** Build the table locally with `add_table()`, then upload the `.docx` once.
+- Do not create the report by sending its full contents through `gwscli docs update_doc`; use the `.docx` + `gwscli drive create_file` path.
+- Build tables locally with `add_table()`, then upload the `.docx` once.
 - **Never rebuild the title page.** Open the template and only strip/replace content from the first Heading 1 onward.
-- `uploadFile` with `convertToGoogleFormat:true` converts `.docx` → Google Doc, `.xlsx` → Google Sheet, `.pptx` → Google Slides. It does **not** convert `.html` or `.csv`.
+- `gwscli drive create_file` converts supported content types to Google-native formats by default. For this report workflow, upload `.docx` using its Word MIME type and leave conversion enabled; `--disableConversionToGoogleType` retains the uploaded file in its original format.
 - Document language: Russian (body), English (title-page fields) — unless the user specifies otherwise.
-- Never use `deleteRange` across structural elements (tables, images) — it errors. Use one-shot content replacement instead.
+- When editing an existing document with `gwscli docs update_doc`, never use a `deleteRange` request across structural elements (tables, images) — it errors. Use one-shot content replacement instead.

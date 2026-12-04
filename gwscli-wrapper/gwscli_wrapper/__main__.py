@@ -1,0 +1,55 @@
+"""Command-line interface for the read-only gwscli wrapper."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from . import GwscliError, read_document, read_spreadsheet
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="gwscli_wrapper")
+    parser.add_argument("--document-type", choices=("docs", "sheets"), required=True)
+    parser.add_argument(
+        "--document-id",
+        "--spreadsheet-id",
+        dest="resource_id",
+        required=True,
+        help="ID of the Google Doc or spreadsheet",
+    )
+    parser.add_argument("--range", help="optional Sheets range, such as 'Sheet1!A1:C9'")
+    parser.add_argument("--timeout", type=float, default=30)
+    parser.add_argument("-o", "--output", "--output-file", dest="output")
+    args = parser.parse_args(argv)
+
+    if args.document_type == "docs" and args.range is not None:
+        parser.error("--range is only valid when --document-type is sheets")
+
+    try:
+        if args.document_type == "docs":
+            markdown = read_document(args.resource_id, timeout=args.timeout)
+        else:
+            markdown = read_spreadsheet(
+                args.resource_id, range_name=args.range, timeout=args.timeout
+            )
+    except GwscliError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+
+    if args.output:
+        try:
+            Path(args.output).write_text(markdown + "\n", encoding="utf-8")
+        except OSError as error:
+            print(f"Unable to write Markdown output: {error}", file=sys.stderr)
+            return 1
+        print(f"Markdown written to {args.output}", file=sys.stderr)
+    else:
+        print(markdown)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
