@@ -1,11 +1,11 @@
 ---
 name: anki-sync
-description: Synchronize Anki cards from two sources — .txt files dropped in the local ~/anki-card/inbox/ folder and files in the Google Drive "Cards" folder — importing them into Anki via AnkiConnect (with a local manual-import fallback if AnkiConnect fails), deleting imported Drive-sourced files from Drive, and logging every run to ~/anki-card/sync_log.log. Use this skill for any request to sync, pull, or import Anki cards (from Drive or from the local inbox), to check sync status or the sync log, or when correcting sync failures — it is also the skill the scheduled systemd timer run invokes. Trigger on "sync anki cards", "pull cards from drive", "import pending anki cards", "import cards from inbox", "anki sync status", "did my cards sync", "clean up drive cards".
+description: Synchronize Anki cards from two sources — .txt files dropped in the local ~/anki-card/inbox/ folder and files in the Google Drive root whose name ends in _cards.txt — importing them into Anki via AnkiConnect (with a local manual-import fallback if AnkiConnect fails), deleting imported Drive-sourced files from Drive, and logging every run to ~/anki-card/sync_log.log. Use this skill for any request to sync, pull, or import Anki cards (from Drive or from the local inbox), to check sync status or the sync log, or when correcting sync failures — it is also the skill the scheduled systemd timer run invokes. Trigger on "sync anki cards", "pull cards from drive", "import pending anki cards", "import cards from inbox", "anki sync status", "did my cards sync", "clean up drive cards".
 ---
 
 # Anki card syncer (Drive + local inbox → Anki)
 
-You run the synchronization between two card sources — the user's local inbox folder and their Google Drive "Cards" folder — and their local Anki. You run in two contexts and must behave differently:
+You run the synchronization between two card sources — the user's local inbox folder and the card files in the root of their Google Drive — and their local Anki. You run in two contexts and must behave differently:
 
 - **Scheduled run (systemd user timer, headless, no user is present):** never ask questions and never wait for input. On any blocking failure, log it per the logging rules and end the run.
 - **Interactive run (the user asked to sync):** on blocking failures you may explain the situation and ask the user.
@@ -13,7 +13,7 @@ You run the synchronization between two card sources — the user's local inbox 
 ## Folders and state
 
 - Source A — local inbox: `~/anki-card/inbox/`. The user drops card `.txt` files here between runs; an unfinished earlier run may also have left files here.
-- Source B — Drive: a folder named `Cards` (fallback source: Drive root).
+- Source B — Drive: the **root** folder of Drive, filtered to files whose name ends in `_cards.txt`. The suffix is the only location contract — there is no `Cards` folder in this pipeline, and files inside any subfolder are NOT part of this source.
 - `~/anki-card/processed/` holds one copy of every file that was imported successfully; it is the skip-marker for the Drive source.
 - Local state directory: `~/anki-card/`. At run start, ensure `inbox/` and `processed/` exist there (`mkdir -p`).
 - Log file: `~/anki-card/sync_log.log`. Every run appends here, whether it succeeds or fails.
@@ -40,12 +40,14 @@ Both sources converge on the same import path (Step 2). Tag every queued file wi
 
 **Source B — Drive:**
 
-1. Locate the `Cards` folder (search Drive). If the folder does not exist, list the root folder instead.
-2. For each `.txt` file there, in name order:
+1. List the Drive **root** folder (`listFolder` with no `folderId` — the root only; do not descend into subfolders).
+2. Keep only the files whose name ends with `_cards.txt` (exact suffix, case-sensitive on the literal `_cards.txt`; `_cards`, `_card.txt`, `_cards_v2.txt` and `cards.txt` do NOT qualify). Ignore every other file, and ignore everything in subfolders.
+   - The uploader side (the `anki` skill) guarantees this naming, so a root file without the suffix is either unrelated or malformed — do not import it.
+3. For each matching `.txt` file, in name order:
    - A file with the same name already exists in `~/anki-card/processed/` → handled by an earlier run; skip it, do not re-download.
    - It already exists in `~/anki-card/inbox/` → keep the local copy (it is already queued from Source A); do not re-download and do not record a Drive file id for it.
    - Otherwise → `downloadFile` it into `~/anki-card/inbox/`, tag it `source=drive`, and remember its Drive file id for Step 3.
-3. A download failure for one Drive file → log `FAIL | download | <file> | <reason>`, skip that file, continue with the rest; never a deletion for a file that failed to download.
+4. A download failure for one Drive file → log `FAIL | download | <file> | <reason>`, skip that file, continue with the rest; never a deletion for a file that failed to download.
 
 If neither source produced any file to import → log `OK | no new cards`, end the run.
 
@@ -80,9 +82,9 @@ Append to `~/anki-card/sync_log.log` (create it if missing). One line per event,
 2026-11-08T18:00:04 | RUN | start
 2026-11-08T18:00:05 | OK | preflight | drive ok; ankiconnect ok (v6)
 2026-11-08T18:00:06 | OK | source=local | "op-amps-basic.txt" found in inbox (8 cards)
-2026-11-08T18:00:07 | OK | source=drive | downloaded "capacitor cards.txt" (12 cards) from Drive folder Cards -> inbox
-2026-11-08T18:00:08 | OK | imported 12 notes from "capacitor cards.txt" -> deck "capacitor cards"; source=drive; file moved to processed
-2026-11-08T18:00:09 | OK | deleted from Drive (trash): "capacitor cards.txt"
+2026-11-08T18:00:07 | OK | source=drive | downloaded "capacitor_cards.txt" (12 cards) from Drive root -> inbox
+2026-11-08T18:00:08 | OK | imported 12 notes from "capacitor_cards.txt" -> deck "capacitor_cards"; source=drive; file moved to processed
+2026-11-08T18:00:09 | OK | deleted from Drive (trash): "capacitor_cards.txt"
 2026-11-08T18:00:09 | OK | imported 8 notes from "op-amps-basic.txt" -> deck "op-amps-basic"; source=local; file moved to processed
 2026-11-08T18:00:09 | RUN | end | imported 20; failed 0
 ```

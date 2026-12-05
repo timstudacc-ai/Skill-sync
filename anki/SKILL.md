@@ -1,6 +1,6 @@
 ---
 name: anki
-description: Create Anki flashcards from a video, transcript, document, or raw notes, save them as an Anki-ready .txt file, and upload the file to the user's Google Drive "Cards" folder. Use this skill whenever the user asks to make flashcards, Anki cards, or study cards from any material — even if they never say "Anki" — and whenever they want cards uploaded to Google Drive. The user MUST state a card-count limit before any card is generated; if it is missing, stop and ask for it first.
+description: Create Anki flashcards from a video, transcript, document, or raw notes, save them as an Anki-ready .txt file, and upload the file to the root of the user's Google Drive under a file name ending in _cards.txt. Use this skill whenever the user asks to make flashcards, Anki cards, or study cards from any material — even if they never say "Anki" — and whenever they want cards uploaded to Google Drive. The user MUST state a card-count limit before any card is generated; if it is missing, stop and ask for it first.
 ---
 
 # Anki flashcard creator
@@ -25,7 +25,7 @@ Work from the video link, transcript, document, or raw notes the user provided.
 
 ### Output format
 
-- Save the result as a `.txt` file in the current workspace (`~/anki-cards`) with a short descriptive name, and also show the content in a code block.
+- Save the result as a `.txt` file in the current workspace (`~/anki-cards`) with a short descriptive name that ends in `_cards.txt` (see Step 3 for the naming rule), and also show the content in a code block.
 - Do NOT make the first row "Question" and "Answer" — no header row.
 - Each flashcard occupies exactly one line. One card = one line; never break a card across lines; a blank line is not a card.
 - Separate the question and answer with the pipe character `|` for non-math content, and with a semicolon `;` for math content. Never use the separator character for anything else inside a card.
@@ -37,13 +37,17 @@ Work from the video link, transcript, document, or raw notes the user provided.
 
 ## Step 3 — Upload to Google Drive
 
-After the file exists locally:
+The file name is the contract with the `anki-sync` importer: the sync agent discovers card files by the `_cards.txt` suffix in the Drive **root**. A card file that does not end in `_cards.txt` is never picked up, and a card file placed in a subfolder is never picked up either.
 
 1. Check that the google-drive MCP tools are available — a quick call to `authGetStatus` is a fast health check.
-2. Look for a Drive folder named `Cards`: search for it (e.g. the `search` tool, or `listFolder` with no folder id to check the root). If it does not exist, create it with `createFolder` (name `Cards`, parent = root).
-3. Upload the `.txt` with `uploadFile`, using `localPath` = the saved file and `parentFolderId` = the Cards folder id or the path `/Cards`.
-4. If the `Cards` folder cannot be found or created, upload to the Drive root instead (omit `parentFolderId`).
-5. Tell the user exactly where the file was uploaded (folder name).
+2. Name the file so that it ends exactly with `_cards.txt`:
+   - Take the descriptive base name, replace spaces with underscores, lowercase it, and append `_cards.txt`.
+   - Examples: `op_amps_cards.txt`, `robot_localization_cards.txt`, `capacitor_cards.txt`.
+   - If the base name already ends with `_cards` or `_cards.txt`, do not double the suffix.
+   - The suffix must be the literal `_cards.txt` at the end of the name — `_cards`, `_card.txt`, `_cards.csv` or `_cards_v2.txt` do not qualify.
+3. Rename the local file to that name if it does not already match, so the local file and the uploaded file have the same name.
+4. Upload it with `uploadFile` to the Drive **root** — do NOT create or use a `Cards` folder, and do NOT pass a `parentFolderId`. The importer never looks inside folders; only root-level files ending in `_cards.txt` are discovered.
+5. Tell the user the exact uploaded file name and that it went to the Drive root.
 
 ## Error handling
 
@@ -51,8 +55,8 @@ After the file exists locally:
 |---|---|
 | User never gave a card count | Stop and ask. Create nothing until answered. |
 | google-drive MCP tools missing, disabled, or failing auth | Halt the upload step and tell the user precisely what is missing or failing, then ask for help. Point out that the local `.txt` file still exists and is safe. |
-| Cards folder unusable | Fall back to the Drive root (rule 3.4). |
-| Upload fails (after fallback) | Halt and ask the user for help, quoting the exact error message. |
+| The file name would not end in `_cards.txt` | Rename before uploading. The sync agent will not find a card file without the suffix. |
+| Upload to the Drive root fails | Halt and ask the user for help, quoting the exact error message. |
 | Anything else blocking | State what happened and what state the work is in (file created? uploaded?), then ask the user how to proceed. |
 
 Never silently skip an upload, and never claim the upload succeeded if it did not.
