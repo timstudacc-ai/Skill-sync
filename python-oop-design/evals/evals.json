@@ -1,0 +1,23 @@
+{
+  "skill_name": "python-oop-design",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I'm building a Python service that pulls orders from a REST API, validates them, stores them in SQLite, and renders HTML reports. Next month I need to add CSV export. I don't want another 800-line class. Sketch the class structure and tell me what should own what, with a short usage example.",
+      "expected_output": "A responsibility table separating API gateway, order model/validation, repository/store, report renderer, and exporter policy; composition rather than one service class; an acyclic dependency graph; a public usage snippet; explicit rejection of a single OrderManager god class.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Review this design before I build on it. I have free functions like `add_heading(document: Any, text)` and `save(document)`, and a `DocumentSession` class that has `open`, every `add_*` method, request compilation, `save`, and `verify` in about 700 lines. Is this good Python OOP? Show me the class structure you would use instead and explain what is wrong with the current one.",
+      "expected_output": "Identifies pointer-style free functions and the god class as two separate failures; proposes an owner session with lifecycle/state, a builder for authoring, a renderer for request compilation, stateless feature writers, and a separate verifier; explains why `Any`, hidden mutation, and multiple change drivers hurt; gives a public usage snippet.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "I have a `BaseExporter` with `JsonExporter`, `CsvExporter`, and `XmlExporter`, each overriding `export`. Now I'm adding a document writer and I'm about to make `BaseIO` with `ParagraphIO`, `TableIO`, and `ListIO`. Is that consistent OOP design? How should I decide between inheritance and composition here?",
+      "expected_output": "Explains the is-a vs has-a test and the shared-behavior requirement; distinguishes the exporter hierarchy (possibly valid) from the proposed IO hierarchy (invalid, no shared behavior); recommends a flat builder with grouped methods or stateless writers; warns about `IO` naming that implies nonexistent I/O; gives a corrected class sketch.",
+      "files": []
+    }
+  ]
+}
