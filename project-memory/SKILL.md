@@ -1,7 +1,7 @@
 ---
 name: project-memory
-description: "Read and write Kilo's built-in project memory with the kilo_memory_recall and kilo_memory_save tools. Use whenever the user asks to remember, save, note, correct, update, or forget a durable project fact, decision, constraint, command, path, or convention; asks what was decided before, why something was chosen, how the environment is set up, or where a prior session stopped; wants to initialize/seed memory, check whether memory is stale, or export memory as context for another AI agent. Trigger even on casual phrasing like 'remember that we use bun', 'what did we decide about the API', 'don't forget the build flag', or 'is your memory up to date'. This is Kilo's native per-project memory — NOT the deprecated memory-bank rule files and NOT AGENTS.md."
-compatibility: "Requires Kilo with project memory enabled for the current project and the kilo_memory_recall / kilo_memory_save tools available. Enabling memory is a user action (/memory on or Settings -> Context); the agent tools cannot enable it. Optional fallback: kilo_local_recall for full session transcripts."
+description: "Read and write Kilo's built-in project memory with the kilo_memory_recall and kilo_memory_save tools. Use whenever the user asks to remember, save, note, correct, update, or forget a durable project fact, decision, constraint, command, path, or convention; asks what was decided before, why something was chosen, how the environment is set up, or where a prior session stopped; wants to initialize/seed memory, check whether memory is stale, or export memory as context for another AI agent. It also covers the artifact evidence layer: record a bug report, save or revise an implementation plan, capture library documentation, or find an earlier artifact. Trigger even on casual phrasing like 'remember that we use bun', 'what did we decide about the API', 'don't forget the build flag', or 'is your memory up to date'. This is Kilo's native per-project memory — NOT the deprecated memory-bank rule files and NOT AGENTS.md."
+compatibility: "Requires Kilo with project memory enabled for the current project and the kilo_memory_recall / kilo_memory_save tools available. Enabling memory is a user action (/memory on or Settings -> Context); the agent tools cannot enable it. Optional fallback: kilo_local_recall for full session transcripts. The artifact-layer scripts additionally require python3 with PyYAML."
 ---
 
 # Project Memory
@@ -9,9 +9,10 @@ compatibility: "Requires Kilo with project memory enabled for the current projec
 Kilo project memory is a small, durable, per-project knowledge store that survives across
 sessions: facts, decisions, constraints, environment commands/paths/tooling, corrections, and
 short session digests. This skill is the operating manual for reading and writing it correctly,
-and for routing knowledge across the two memory layers this project uses: Kilo memory for
-active/short-term knowledge, and a reduced memory bank + `AGENTS.md` in the repo for long-term
-narrative (see "Dual memory architecture").
+and for routing knowledge across the three storage layers this project uses: Kilo memory for
+active/short-term knowledge, a reduced memory bank + `AGENTS.md` in the repo for long-term
+narrative, and an artifact store for evidence and intermediate work products (see
+"Three storage layers").
 
 ## Mental model (read this first)
 
@@ -31,24 +32,31 @@ narrative (see "Dual memory architecture").
   `references/storage-format.md` for the exact layout.
 - **Project facts only.** Memory describes the project, never the user. Personal preferences ("I
   like tabs") are out of scope — decline those with `action: "skip"`.
-- **Two layers, two lifetimes.** Active context and short-term facts live in Kilo memory; durable
-  narrative lives in the repo (`.agents/memory-bank/` + `AGENTS.md`), read in full and versioned.
-  Route each fact to the layer that matches its lifetime — see "Dual memory architecture" below.
+- **Three layers, three lifetimes.** Active context and short-term facts live in Kilo memory;
+  durable narrative lives in the repo (`.agents/memory-bank/` + `AGENTS.md`), read in full and
+  versioned; artifacts (bug reports, plans, captured docs, notes) live in a separate evidence store,
+  read on demand. Route each fact to the layer that matches its lifetime and role — see "Three
+  storage layers" below.
 
-## Dual memory architecture
+## Three storage layers
 
-Two layers, split by lifetime. Route knowledge to the layer that matches how long it stays true
-and how it is consumed:
+Three layers, split by lifetime and by role. Route knowledge to the layer that matches how long it
+stays true and how it is consumed:
 
 | Layer | Holds | Where | Read path |
 | --- | --- | --- | --- |
 | 1 — Kilo project memory (active / short-term) | Active context, short-term facts, one-line decisions, constraints, commands/paths, corrections, session logging (`index.kmem`, `sessions/`) | Kilo-managed store outside the repo, git-ignored | Injected index + `kilo_memory_recall`; record text clipped at ~240 chars |
 | 2 — Long-term memory | Durable narrative: scope, architecture, design patterns, tech stack | `.agents/memory-bank/projectbrief.md`, `techContext.md`, `systemPatterns.md` + root `AGENTS.md` — in the repo, versioned | File tools, read in full, no clipping |
+| 3 — Artifacts (evidence / work products) | Bug reports, implementation plans, captured documentation, notes: evidence, not project truth | `.agents/artifacts/` (or the project's `Artifacts/`) — in the repo, versioned | On demand via `references/artifact-layer.md` and the list script |
 
 Why the split: memory clips record text at ~240 characters in both the index and recall, so
 narrative squeezed into a record loses its structure — future sessions see a truncated line and
 the knowledge is effectively lost. Repo files are read in full, travel with clones, and carry git
 history; memory is cheap to inject and auto-captured. Each layer does what the other cannot.
+
+The artifact layer is different again: it is large, episodic, and only sometimes relevant, so it
+stays on disk and is queried by filename and keywords instead of being injected or read at session
+start. It is independent storage: no pointer records, no shared keys with Kilo memory.
 
 ### Layer 2 files — a reduced Cline memory bank
 
@@ -68,6 +76,19 @@ Its test for every line: "would an agent likely miss this without help?" Keep it
 narrative belongs in the bank files it points to. Kilo loads `AGENTS.md` at session start
 (per-directory files load when files there are read), and agent edits to it require user approval.
 
+### Layer 3 — Artifacts
+
+Intermediate work products (bug reports, implementation plans, captured documentation, notes) live
+as Markdown files in `.agents/artifacts/` (or the project's `Artifacts/`), one file per artifact,
+named and dated by convention and carrying a two-key YAML header. They are evidence, not project
+truth: read one when a task needs it, not at session start. Writing, revising, and searching them is
+scripted, and `INDEX.md` is generated.
+
+> **Artifacts: writing, revising, or looking for an artifact (bug report, implementation plan,
+> captured documentation, note) — read `references/artifact-layer.md` first.**
+
+> **Artifacts: deleting or pruning old artifacts — read `references/artifact-cleanup.md` first.**
+
 ### Routing
 
 - Atomic fact, one-line decision, constraint, command/path, correction → Layer 1
@@ -79,6 +100,8 @@ narrative belongs in the bank files it points to. Kilo loads `AGENTS.md` at sess
   The pointer keeps the knowledge discoverable from memory without storing what memory cannot
   faithfully hold.
 - "Where did we stop" continuity → session digests (automatic, Layer 1).
+- Intermediate work product (bug report, implementation plan, doc snapshot, note) → artifact layer
+  via the save script (`references/artifact-layer.md`); never into Layer 1/2 as narrative.
 
 ### Layer 2 write discipline
 
@@ -230,7 +253,7 @@ answer in the retrieved record. Cite the saved note rather than inventing ration
 ## Procedure 3 — Update memory
 
 - **New fact:** `remember` with concise `text` and a stable `key`.
-- **Narrative architecture/design-pattern request:** route it per "Dual memory architecture" —
+- **Narrative architecture/design-pattern request:** route it per "Three storage layers" —
   a Layer 2 file plus a pointer record, not a crammed memory record. All Layer 2 writes go
   through Procedure 4.
 - **Long-term fact change:** via Procedure 4 only — baseline, diff, ask why, then edit the
@@ -329,13 +352,14 @@ being current.
 
 Save to Layer 1: concise atomic project facts, decisions, constraints, environment
 commands/paths/tooling, corrections, and conventions that are genuinely about the repo. Route
-long-form rationale and architecture narrative to Layer 2 per "Dual memory architecture."
+long-form rationale and architecture narrative to Layer 2 per "Three storage layers."
 
 Do not save: secrets/credentials/tokens; user-level preferences or habits (use `skip` with
-`reason: "out_of_scope"`); one-off transient task state; anything you would not want resurfacing as
-"project truth" in a future session. Keep each note concise and self-contained so it still makes
-sense months later. Save in the language the user used; keep code, paths, commands, and identifiers
-verbatim.
+`reason: "out_of_scope"`); one-off transient task state; artifact material (bug reports,
+implementation plans, captured documentation, notes) that belongs in the artifact layer; anything
+you would not want resurfacing as "project truth" in a future session. Keep each note concise and
+self-contained so it still makes sense months later. Save in the language the user used; keep code,
+paths, commands, and identifiers verbatim.
 
 ## Portability — using memory outside Kilo
 
@@ -343,3 +367,7 @@ The knowledge files (`project.md`, `environment.md`, `corrections.md`, and `sess
 **plain Markdown** with a transparent `- key :: text` convention under `## Section` headings. They
 are human-readable and can be attached to another AI agent as context with no conversion.
 See `references/storage-format.md` for the exact on-disk layout, record grammar, and digest format.
+
+Artifacts are also plain Markdown, but they carry a two-key YAML header (`type`, `keywords`) instead
+of the `- key :: text` convention, and their date and name come from the filename. The whole store
+can likewise be attached to another agent as context.
