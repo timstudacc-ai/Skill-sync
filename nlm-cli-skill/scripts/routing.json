@@ -70,5 +70,11 @@
  "robot-localization": "robot-localization",
  "ukf": "robot-localization",
  "gazebo": "gazebo",
- "gz-sim": "gazebo"
+ "gz-sim": "gazebo",
+ "hubstaff": "hubstaff-api",
+ "hubstaff-api": "hubstaff-api",
+ "gchat": "gchat-api",
+ "google-chat": "gchat-api",
+ "google chat": "gchat-api",
+ "chat-api": "gchat-api"
 }
