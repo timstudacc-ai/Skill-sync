@@ -168,3 +168,14 @@ The format depends on the document's use of tables elsewhere and is not a hard r
 ### Wrong (do not produce)
 
 > *This section describes the application thread state machine. It is very important because state machines are crucial in embedded development. As you can see, the design is robust and showcases the team's commitment to quality. In conclusion, the state machine is a vital part of the system.*
+
+## 12. Design-document specifics
+
+These rules apply to design and interface documents (architecture descriptions, integration specifications) in addition to sections 1-11.
+
+- **No hard-coded configurable values in narrative.** Describe configurable behavior generically: "at the scheduled time", not the default value like `03:00`; "on the configured port", not `8010`. Defaults change and belong in configuration, not prose.
+- **No internal configuration identifiers.** A configuration section states categories and intent (endpoint address, run time and time zone, data and state paths, retention). Do not list literal environment-variable or parameter names; they are implementation details that drift.
+- **Name-versus-role boundary.** Keep a literal identifier only when it is a stable external interface the reader must implement against (a wire-format field, a public API route). For everything internal, name the functional role.
+- **Domain definitions must be operational.** A definition of a status, classification, or domain term states the concrete criteria, not a paraphrase: "a task missing a description, estimate, due date, or comments", not "a task that is not properly formed".
+- **References carry only reader-meaningful sources.** Never cite local repository files, build artifacts, or internal implementation files. Cite sources a reader can obtain and act on.
+- **Define comparison and abstraction terms.** Do not use an unexplained abstraction such as "the expected day"; state the comparison basis explicitly, for example "the report date compared with the date stored for that task".
