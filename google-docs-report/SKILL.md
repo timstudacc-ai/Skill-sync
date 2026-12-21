@@ -1,39 +1,30 @@
 ---
 name: google-docs-report
-description: Creates content for corporate documentation and updates existing documents after implementation changes, use it when the user asks to create a report (создать отчет на тему...) or bring an existing report in line with the repository
+description: Creates and updates corporate reports for Alnicko in Google Docs, use it when the user asks to create a report (создать отчет на тему...), bring an existing report in line with the repository, or write a formal company document. Covers Alnicko report structure and presentation rules only; general writing quality comes from the general documentation writing guidelines, and all Google Docs read/write mechanics come from the gwscli-wrapper skill.
 ---
 
-# Google Docs Report Creation
+# Alnicko Corporate Reports (Google Docs)
 
-Create corporate reports in Google Docs following the company report architecture, the corporate presentation rules, and the `gwscli-wrapper` workflow.
+This skill defines only Alnicko-specific report content: the company report skeleton, corporate templates and front matter, house presentation rules, glossary and link policy, document language, and the company-specific parts of updating an existing report. It contains no general document-writing quality rules and no Google Docs read/write mechanics.
 
 ## Writing layer (separate, not defined here)
 
-This skill contains only company-specific instructions: the report structure, corporate templates and front matter, house layout and caption conventions, glossary and link policy, document language, and the Google Docs tooling workflow. General writing quality is provided by the separate general documentation writing guidelines layer.
+General writing quality is provided by the general documentation writing guidelines layer. Apply those rules to the report body; this skill adds only the company-specific constraints on top of them.
+
+## Tooling layer (separate, not defined here)
+
+All Google Docs reading and writing mechanics — opening a document, building or regenerating the body, saving, verification, restoring links, inserting table rows, and handling images and diagrams — are provided by the separate `gwscli-wrapper` skill. Consult and follow that skill for every read or write against a document; this skill only defines what an Alnicko report must contain and how it must look. A dedicated Alnicko report wrapper is planned on top of `gwscli-wrapper`; until it exists, drive the document through the `gwscli-wrapper` skill directly.
 
 ## When to use
 
-- User asks to create a report, corporate document, or formal write-up in Google Docs/Drive
+- User asks to create a report, corporate document, or formal write-up for Alnicko in Google Docs/Drive
 - Data comes from CSVs, logs, or measurement results that need aggregation
-- A report must follow the standard corporate structure (Document history → Verification → Contents → Introduction → Purpose → References → Abbreviations → Report results → Conclusions)
-- User supplies an existing document ID and asks to update the document so it matches the current implementation
-
-## Environment and installation
-
-
-`gwscli-wrapper` is a Python project with its own virtual environment. Its layout is `pyproject.toml` plus `src/gwscli_wrapper/`, the distribution name is `gwscli-wrapper`, and the import package is `gwscli_wrapper`. Run everything inside the project venv; never use a global `python`.
-```bash
-cd /path/to/gwscli-wrapper
-python -m pip install -e .
-source .venv/bin/activate
-```
-
-The editable install registers two console scripts: `gwscli-wrapper` (read) and `gwscli-wrapper-writer` (write). Always activate the venv before running either, and keep it active for every wrapper command in a session. Python 3.10 or newer is required. `Pillow` is a declared dependency and is installed by `pip install -e .`. `gwscli` itself must already be on `PATH`; the wrapper shells out to it.
-## Core principles
+- A report must follow the standard Alnicko corporate structure (Document history → Verification → Contents → Introduction → Purpose → References → Abbreviations → Report results → Conclusions)
+- User supplies an existing Alnicko document ID and asks to update the document so it matches the current implementation
 
 ## 1. Report architecture (mandatory)
 
-Every corporate report uses this fixed skeleton:
+Every Alnicko corporate report uses this fixed skeleton:
 
 ```
 Document history
@@ -55,7 +46,7 @@ Section requirements:
 - **Contents**: generated automatically from headings; never typed by hand.
 - **Introduction**: 2 to 3 sentences: what the document is, for whom, what problem it solves.
 - **Purpose**: the clear goal of the document.
-- **References**: a mandatory link to the Hubstaff task; internal resources as chips or short named links with a description; internal links removed from client-facing documents. No raw URLs: a meaningful short label plus a link. If the target is unknown at creation time, leave the placeholder `Short label - [link]` rather than inventing a full official title.
+- **References**: a mandatory link to the Hubstaff task; internal resources as chips or short named links with a description; internal links removed from client-facing documents. No raw URLs: a meaningful short label plus a link. If the target is unknown at creation time, leave the placeholder `Short label - [link]` rather than inventing a full official title. Format References as a numbered list, never a bulleted list.
 - **Abbreviations/Definitions**: a glossary of the specific terms used in the report. Use the glossary table format in section 5. Check coverage in both directions: every glossary entry appears in the report, and every abbreviation or defined term in the report appears in the glossary.
 - **Report results**: methodology, results, analysis, visualization. Prefer prose over tables for descriptive content; use tables only for genuinely tabular data.
 - **Conclusions**: what the data means, recommendations, limitations.
@@ -103,115 +94,30 @@ Section requirements:
 - Unknown targets get the placeholder `Short label - [link]`; never invent a full official document title.
 - The reference section always contains the Hubstaff task link.
 
-## 7. Tooling: regenerate an existing Google Doc through `gwscli-wrapper`
+## 7. Presentation rules the report must satisfy
 
-**Use `gwscli-wrapper` to regenerate the body of an existing native Google Doc in place.** Do not generate a local `.docx`, upload a replacement, or construct Docs API requests in the report script.
+These rules come from Alnicko document reviews. Each rule is tagged by who applies it today:
 
-The required path:
+- **wrapper** — `gwscli-wrapper` applies it automatically; do not fight it.
+- **model** — the wrapper does not apply it; you must produce it explicitly.
+- **gap** — the wrapper currently does the opposite; you must correct the output, and this is tracked for the planned Alnicko report wrapper.
 
-1. The user creates a native Google Doc from the chosen corporate template in Drive and provides its document ID. The wrapper does not copy the template, create a new document, or fill title-page fields.
-2. Open the document with `DocumentSession.open()`, then use `document.builder` to define the complete report body from the first Heading 1 onward.
-3. Call `document.save()` after explicit user confirmation. The wrapper replaces only the generated body, preserving the document ID and all front matter before the regeneration marker.
-4. Call `document.verify()` and review the read-back result before delivery.
+1. **No redundant indents inside table cells** — *wrapper*. The table writer zeroes cell paragraph indent and spacing.
+2. **Trailing dot on every heading level** (`5.`, `5.1.`, `5.1.2.`; never `5.1` or `5.1)`) — *model*. The builder stores heading text verbatim and does not number headings, so write the numbering into the text.
+3. **Glossary/definition tables carry NO caption above them** — *model*. Never call `add_table_caption` before `add_glossary_table`; the section heading is the only label. Data tables do get captions.
+4. **Figure captions centered, table captions left** — *wrapper*.
+5. **Caption label bold, description regular, never italic** — *gap*. The wrapper currently renders the label bold *and* italic and the description italic. Check captions in the Docs UI and remove the italics until the wrapper is fixed.
+6. **Lists are real Google Docs list objects, not typed prefixes** — *wrapper*. The wrapper creates native lists; never regress to `• item` or `1. item` text.
+7. **All table cell text left-aligned, zero indent** — *wrapper*, for both data and glossary tables.
+8. **Captions carry zero first-line and left indent** — *wrapper*.
+9. **Data tables: bold header row on a subtle fill, header repeated on every page, no merged cells, compact** — *wrapper* for the bold and repeated header; *model* for keeping tables compact and free of merged cells.
+10. **Glossary tables: borderless, no header row, bold first column, left-aligned** — *wrapper*.
+11. **One font only (the template's font), consistent readable sizes** — *model*. The wrapper does not set fonts.
+12. **One capitalization style per table** (all cells capitalized or all lowercase, never mixed; proper nouns and identifiers keep their canonical casing) — *model*.
 
-Only `save()` performs remote writes; builder calls only assemble and validate blocks in memory. This path retains the corporate front page and avoids reconstructing its tables and layout.
+## 8. Reviewer checklist
 
-Make the wrapper importable by installing it in an isolated environment or by setting `PYTHONPATH` to the directory containing the `gwscli_wrapper` package. Use Python 3; do not assume a `python` executable exists.
-
-**Python API:**
-
-```python
-from gwscli_wrapper.writing_docs import DocumentSession
-
-
-def build(document):
-    builder = document.builder
-    builder.add_heading("1. Introduction", level=1)
-    builder.add_paragraph("Body text here.")
-    builder.add_bullet_list(["Item 1", "Item 2"])
-    builder.add_numbered_list(["Step 1", "Step 2"])
-    builder.add_table_caption("Table 1.", "Description")
-    builder.add_table(headers=["Col A", "Col B"], rows=[["val1", "val2"]])
-    builder.add_glossary_table([["API", "Application Programming Interface"]])
-    builder.add_image(path="/tmp/figure.png", name="Figure 1 - Throughput")
-    builder.add_figure_caption("Figure 1.", "Description")
-    builder.add_page_break()
-
-
-document = DocumentSession.open("DOCUMENT_ID")
-build(document)
-document.save()
-checks = document.verify()
-if not all(checks.values()):
-    raise RuntimeError(f"Document verification failed: {checks}")
-```
-
-For a script runner, put only the `build(document)` function in the local report script. The runner owns the session, save, and verification lifecycle:
-
-```bash
-source /path/to/gwscli-wrapper/.venv/bin/activate
-gwscli-wrapper-writer \
-  --document-id="DOCUMENT_ID" \
-  --script="/path/to/report.py"
-```
-
-Pass `--start-marker="Existing marker"` when the first Heading 1 is not the intended regeneration point. Pass `--tab-id="TAB_ID"` for a multi-tab document. Never call `save()` inside `build()` when using the runner, because that would write twice.
-
-## 8. Wrapper-enforced presentation rules
-
-These rules came from document reviews; the wrapper enforces them, and the model must not undo them:
-
-1. **No redundant indents inside table cells.** Cell paragraphs can inherit a first-line indent, which shows as a stray gap in every cell. The wrapper's table writer zeroes `indentStart`, `indentFirstLine`, and cell paragraph spacing. If you build a table by hand, do the same.
-2. **Heading numbering convention: a trailing dot on EVERY level.** Correct: `5.`, `5.1.`, `5.1.2.`. Incorrect: `5.1` (no dot), `5.1)`. Verify every heading before delivery.
-3. **Glossary/definition tables (Abbreviations, Definitions) are transparent (borderless) tables and must NOT carry a caption/name above them.** Never call `add_table_caption` before `add_glossary_table`; the section headings 4.1/4.2 are the only label they get. Data tables DO get captions.
-4. **Figure captions are CENTER-aligned**; use `add_figure_caption()`. In both caption helpers the **label part (`Table N.` / `Figure N.`) is bold only**, and the description is regular text.
-5. **Table captions are LEFT-aligned**; use `add_table_caption()`.
-6. **Lists must be REAL Google Docs lists, not fake text prefixes.** A manual `• item` or `1. item` string in a plain paragraph is not a list object, so it cannot be extended or renumbered as a list. The wrapper creates native lists with `createParagraphBullets` and explicit bullet presets. Never regress to text-prefix "lists".
-7. **All text inside tables is left-aligned**, enforced by the wrapper's table writer for both data and glossary tables.
-8. **Captions carry zero first-line and left indentation.** Caption paragraphs can inherit the Normal style's first-line indent; a LEFT caption then lands off the margin and a CENTER caption sits off the page center. The wrapper's paragraph writer zeroes `indentStart` and `indentFirstLine` explicitly. If you build a caption by hand, do the same.
-
-## 9. Workflow
-
-### Step 1. Reconnaissance
-
-1. Search Google Drive for an existing template or unfinished document with `gwscli drive search_files --query="title contains 'keyword'"`. Direct CLI use is limited to Drive lookup because the wrapper does not provide Drive search.
-2. Resolve exactly one target document ID, then read its current content through `read_document(document_id)` or the wrapper's read CLI. If multiple files match, ask the user which ID to use.
-3. Confirm that the target is a native Google Doc created from the user-selected corporate template. The user fills the title-page fields; the report workflow leaves that front matter unchanged.
-4. If the user references the AL Handbook or report examples, locate and consult them from the `docs_refference` folder.
-
-### Step 2. Prepare content locally
-
-1. Never load raw multi-thousand-row CSVs into the model context. Aggregate all data locally (awk/python) first.
-2. Build summary tables.
-3. Write the text of all sections.
-4. Bulky details belong in an appendix or a linked spreadsheet.
-
-### Step 3. Generate and save the document
-
-1. Create a local script exposing `build(document)` and define every section through `document.builder`. To revise sections 3 or 4.1, change their blocks in this script and regenerate the complete body; there is no separate patch API.
-2. Confirm the target document ID, title, regeneration marker, and intended changes with the user. Obtain explicit confirmation immediately before any remote write.
-3. With the wrapper venv activated, run the script runner `gwscli-wrapper-writer`. Add `--start-marker` or `--tab-id` when required. The runner opens the document, calls `build(document)`, saves once, and runs `document.verify()`.
-4. Treat a failed save or verification as a stop condition. Inspect the error and current document before another attempt; do not automatically repeat a partially completed multi-stage save.
-
-### Step 4. Verification
-
-- Require every check returned by `document.verify()` to pass. The script runner returns a nonzero status when any check fails.
-- Read the resulting content through the wrapper when a separate content review is needed:
-
-  ```bash
-  source /path/to/gwscli-wrapper/.venv/bin/activate
-  gwscli-wrapper \
-    --document-type=docs \
-    --document-id="DOCUMENT_ID" \
-    --output="/tmp/report-after.md"
-  ```
-
-- Compare the front matter with the pre-save state and check the generated content against the reviewer checklist below. Perform visual review in the Docs UI because the read-back checks cannot judge every aspect of pagination and appearance.
-- Pass the existing document URL to the user for review; no new file ID is created.
-
-### Reviewer checklist
-
-Proofread before delivery and verify each item; these are the exact points reviewers flagged:
+Proofread before delivery and verify each item; these are the exact points Alnicko reviewers flagged:
 
 1. Trailing dot on every heading level (`5.`, `5.1.`, `5.1.2.`)
 2. Headings use real Heading styles (table of contents builds correctly)
@@ -228,6 +134,17 @@ Proofread before delivery and verify each item; these are the exact points revie
 13. No raw URLs; unknown targets use the `Short label - [link]` placeholder
 14. Front matter and title page are unchanged
 
+## 9. Updating an existing Alnicko report (company-specific)
+
+Use this when the user supplies an existing Alnicko document ID and asks to bring it in line with the repository. The general update mechanics — establishing the current state, the discrepancy report, the interview gate, the draft review gate, link restoration, table-row insertion, diagram handling, the change summary, and the update sequence — are defined in the `gwscli-wrapper` skill; follow that skill for how to perform the update. The rules below are the Alnicko-specific parts that the general workflow must honor:
+
+- **Keep the company skeleton.** The regenerated body must still use the section 1 architecture and the section 2 front matter. Never rebuild or restyle the front page and never drop the Document history, Verification, or Contents sections.
+- **Document history row.** After each regeneration, add exactly one row to the Document history table with the company columns: version, date, author, sections changed, status. The status uses the company dropdown set from section 2. The body itself states the current design only; the Document history table carries the change history.
+- **References integrity.** The References section must keep the mandatory Hubstaff task link after regeneration, and no raw URLs may be reintroduced.
+- **Glossary integrity.** Re-check glossary coverage in both directions after the update and keep the glossary table format from section 5.
+- **Front matter is preserved.** The Document history, Verification, and Contents sections inside the preserved region are left unchanged except for the single appended Document history row.
+- **Language and presentation.** Re-apply sections 3, 4, and 7 to every regenerated or edited passage.
+
 ## 10. Company sources and domain notes
 
 - Formatting sources: Canyon "Verification of documents" (22 Aug 2023) and the AL Handbook по написанию отчетов (29 Jan 2025), both in the `docs_refference` folder on Drive.
@@ -236,11 +153,8 @@ Proofread before delivery and verify each item; these are the exact points revie
 
 ## 11. Hard constraints and failure handling
 
-- Do not invoke `scripts/generate_report.py`, `python-docx`, `gwscli drive create_file`, or raw `gwscli docs update_doc` for the report body. The wrapper owns Docs reads, request construction, writes, and verification.
-- **Never rebuild the title page.** Start with a native Drive copy of the template and replace content only from the first Heading 1 or explicit marker onward.
-- The save pipeline reads the current document before each write because Google Docs assigns and shifts indices on the server. Do not store document indices in report scripts or builder blocks.
-- The wrapper uses staged read/delete/read/insert/read/format operations with revision checks. These stages are not one transaction, so a later failure must be reported and inspected rather than hidden or blindly retried.
-- The wrapper never starts `gwscli auth login`. If `gwscli` is unavailable, authentication fails, or access is denied, halt and ask the user to resolve access manually in their own terminal.
-- The wrapper does not insert images, create hyperlinks, copy templates, or populate front-matter fields. Complete those operations in the Docs UI rather than bypassing the wrapper with raw Docs updates. Use named-link placeholders such as `Short label - [link]` when a target is unknown.
-- Complete the Google Docs **approval request** flow in the Docs UI: approval locks the file; request approval again after any post-approval edit. The current gwscli Docs commands cover reading and batch updates, not approval requests.
-- Prefer few large operations over many small ones. Build whole sections and whole tables in one step; per-cell construction is slow and leaves a half-built document when a step fails.
+- Do not invoke legacy local generators such as `scripts/generate_report.py` or `python-docx` for the report body. Use the `gwscli-wrapper` skill for all Docs reads, request construction, writes, and verification.
+- **Never rebuild the title page.** Start from a native Drive copy of the company template and replace content only from the first Heading 1 or explicit marker onward.
+- If the document is not a native Google Doc created from the chosen company template, halt and ask the user before proceeding.
+- If `gwscli` is unavailable, authentication fails, or access is denied, halt and ask the user to resolve access manually in their own terminal.
+- Complete the Google Docs **approval request** flow in the Docs UI: approval locks the file; request approval again after any post-approval edit. The current `gwscli` Docs commands cover reading and batch updates, not approval requests.
