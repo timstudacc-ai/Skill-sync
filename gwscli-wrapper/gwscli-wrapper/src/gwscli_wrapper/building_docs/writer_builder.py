@@ -5,6 +5,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from ..styles import (
+    CaptionStyle,
+    ListStyle,
+    ParagraphStyle,
+    TableStyle,
+    TextStyle,
+)
 from .image_builder import ImageBuilder
 from .list_builder import ListBuilder
 from .paragraph_builder import ParagraphBuilder
@@ -24,8 +31,20 @@ class DocumentBuilder:
         self.tables = TableBuilder(session)
         self.images = ImageBuilder(session)
 
-    def add_heading(self, text: str, level: int = 1) -> DocumentSession:
-        return self.paragraphs.add_heading(text, level=level)
+    def add_heading(
+        self,
+        text: str,
+        level: int = 1,
+        *,
+        text_style: TextStyle | None = None,
+        paragraph_style: ParagraphStyle | None = None,
+    ) -> DocumentSession:
+        return self.paragraphs.add_heading(
+            text,
+            level=level,
+            text_style=text_style,
+            paragraph_style=paragraph_style,
+        )
 
     def add_paragraph(
         self,
@@ -34,12 +53,16 @@ class DocumentBuilder:
         bold: bool = False,
         italic: bool = False,
         alignment: str = "JUSTIFIED",
+        text_style: TextStyle | None = None,
+        paragraph_style: ParagraphStyle | None = None,
     ) -> DocumentSession:
         return self.paragraphs.add_paragraph(
             text,
             bold=bold,
             italic=italic,
             alignment=alignment,
+            text_style=text_style,
+            paragraph_style=paragraph_style,
         )
 
     def add_hyperlink(
@@ -48,40 +71,80 @@ class DocumentBuilder:
         url: str,
         *,
         alignment: str = "START",
+        text_style: TextStyle | None = None,
+        paragraph_style: ParagraphStyle | None = None,
     ) -> DocumentSession:
-        return self.paragraphs.add_hyperlink(text, url, alignment=alignment)
+        return self.paragraphs.add_hyperlink(
+            text,
+            url,
+            alignment=alignment,
+            text_style=text_style,
+            paragraph_style=paragraph_style,
+        )
 
     def add_linked_paragraph(
         self,
         runs: Sequence[Any],
         *,
         alignment: str = "JUSTIFIED",
+        text_style: TextStyle | None = None,
+        paragraph_style: ParagraphStyle | None = None,
     ) -> DocumentSession:
-        return self.paragraphs.add_linked_paragraph(runs, alignment=alignment)
+        return self.paragraphs.add_linked_paragraph(
+            runs,
+            alignment=alignment,
+            text_style=text_style,
+            paragraph_style=paragraph_style,
+        )
 
     def add_table_caption(
-        self, label: str, description: str = ""
+        self,
+        label: str,
+        description: str = "",
+        *,
+        style: CaptionStyle | None = None,
     ) -> DocumentSession:
-        return self.paragraphs.add_table_caption(label, description)
+        return self.paragraphs.add_table_caption(
+            label, description, style=style
+        )
 
     def add_figure_caption(
-        self, label: str, description: str = ""
+        self,
+        label: str,
+        description: str = "",
+        *,
+        style: CaptionStyle | None = None,
     ) -> DocumentSession:
-        return self.paragraphs.add_figure_caption(label, description)
+        return self.paragraphs.add_figure_caption(
+            label, description, style=style
+        )
 
-    def add_bullet_list(self, items: Sequence[Any]) -> DocumentSession:
-        return self.lists.add_bullet_list(items)
+    def add_bullet_list(
+        self,
+        items: Sequence[Any],
+        *,
+        style: ListStyle | None = None,
+    ) -> DocumentSession:
+        return self.lists.add_bullet_list(items, style=style)
 
-    def add_numbered_list(self, items: Sequence[Any]) -> DocumentSession:
-        return self.lists.add_numbered_list(items)
+    def add_numbered_list(
+        self,
+        items: Sequence[Any],
+        *,
+        style: ListStyle | None = None,
+    ) -> DocumentSession:
+        return self.lists.add_numbered_list(items, style=style)
 
     def add_link_list(
         self,
         items: Sequence[Any],
         *,
         ordered: bool = False,
+        style: ListStyle | None = None,
     ) -> DocumentSession:
-        return self.lists.add_link_list(items, ordered=ordered)
+        return self.lists.add_link_list(
+            items, ordered=ordered, style=style
+        )
 
     def add_table(
         self,
@@ -90,16 +153,19 @@ class DocumentBuilder:
         *,
         caption: str | None = None,
         column_widths: Sequence[float] | None = None,
+        style: TableStyle | None = None,
+        header_rows: int = 1,
+        first_column_text_style: TextStyle | None = None,
     ) -> DocumentSession:
         return self.tables.add_table(
             headers,
             rows,
             caption=caption,
             column_widths=column_widths,
+            style=style,
+            header_rows=header_rows,
+            first_column_text_style=first_column_text_style,
         )
-
-    def add_glossary_table(self, entries: Sequence[Any]) -> DocumentSession:
-        return self.tables.add_glossary_table(entries)
 
     def add_image(
         self,

@@ -6,11 +6,19 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ..reading_docs import GwscliError
+from ..styles import CaptionStyle, ParagraphStyle, TextStyle
 from ..writer_common import VALID_ALIGNMENTS
 from .hyperlink_builder import HyperlinkBuilder
 
 if TYPE_CHECKING:
     from ..writing_docs import DocumentSession
+
+
+def _check_style(value: Any, expected: type, name: str) -> None:
+    if value is not None and not isinstance(value, expected):
+        raise GwscliError(
+            f"{name} must be a {expected.__name__} or None."
+        )
 
 
 class ParagraphBuilder:
@@ -20,14 +28,30 @@ class ParagraphBuilder:
         self._session = session
         self._hyperlinks = HyperlinkBuilder()
 
-    def add_heading(self, text: str, level: int = 1) -> DocumentSession:
+    def add_heading(
+        self,
+        text: str,
+        level: int = 1,
+        *,
+        text_style: TextStyle | None = None,
+        paragraph_style: ParagraphStyle | None = None,
+    ) -> DocumentSession:
         if not isinstance(text, str) or not text.strip():
             raise GwscliError("heading text must be a non-empty string.")
         if not isinstance(level, int) or level not in (1, 2, 3, 4, 5, 6):
             raise GwscliError("heading level must be an integer from 1 to 6.")
-        self._session.blocks.append(
-            {"type": "heading", "text": text, "level": level}
-        )
+        _check_style(text_style, TextStyle, "text_style")
+        _check_style(paragraph_style, ParagraphStyle, "paragraph_style")
+        block: dict[str, Any] = {
+            "type": "heading",
+            "text": text,
+            "level": level,
+        }
+        if text_style is not None:
+            block["text_style"] = text_style
+        if paragraph_style is not None:
+            block["paragraph_style"] = paragraph_style
+        self._session.blocks.append(block)
         return self._session
 
     def add_paragraph(
@@ -37,6 +61,8 @@ class ParagraphBuilder:
         bold: bool = False,
         italic: bool = False,
         alignment: str = "JUSTIFIED",
+        text_style: TextStyle | None = None,
+        paragraph_style: ParagraphStyle | None = None,
     ) -> DocumentSession:
         if not isinstance(text, str) or not text:
             raise GwscliError("paragraph text must be a non-empty string.")
@@ -47,15 +73,20 @@ class ParagraphBuilder:
             raise GwscliError(
                 f"alignment must be one of {', '.join(VALID_ALIGNMENTS)}."
             )
-        self._session.blocks.append(
-            {
-                "type": "paragraph",
-                "text": text,
-                "bold": bool(bold),
-                "italic": bool(italic),
-                "alignment": alignment.upper(),
-            }
-        )
+        _check_style(text_style, TextStyle, "text_style")
+        _check_style(paragraph_style, ParagraphStyle, "paragraph_style")
+        block: dict[str, Any] = {
+            "type": "paragraph",
+            "text": text,
+            "bold": bool(bold),
+            "italic": bool(italic),
+            "alignment": alignment.upper(),
+        }
+        if text_style is not None:
+            block["text_style"] = text_style
+        if paragraph_style is not None:
+            block["paragraph_style"] = paragraph_style
+        self._session.blocks.append(block)
         return self._session
 
     def add_hyperlink(
@@ -64,15 +95,24 @@ class ParagraphBuilder:
         url: str,
         *,
         alignment: str = "START",
+        text_style: TextStyle | None = None,
+        paragraph_style: ParagraphStyle | None = None,
     ) -> DocumentSession:
         runs = [self._hyperlinks.build_run(text, url)]
-        return self.add_linked_paragraph(runs, alignment=alignment)
+        return self.add_linked_paragraph(
+            runs,
+            alignment=alignment,
+            text_style=text_style,
+            paragraph_style=paragraph_style,
+        )
 
     def add_linked_paragraph(
         self,
         runs: Sequence[Any],
         *,
         alignment: str = "JUSTIFIED",
+        text_style: TextStyle | None = None,
+        paragraph_style: ParagraphStyle | None = None,
     ) -> DocumentSession:
         if (
             not isinstance(alignment, str)
@@ -81,36 +121,59 @@ class ParagraphBuilder:
             raise GwscliError(
                 f"alignment must be one of {', '.join(VALID_ALIGNMENTS)}."
             )
+        _check_style(text_style, TextStyle, "text_style")
+        _check_style(paragraph_style, ParagraphStyle, "paragraph_style")
         normalized = self._hyperlinks.build_runs(runs)
-        self._session.blocks.append(
-            {
-                "type": "hyperlink_paragraph",
-                "runs": normalized,
-                "alignment": alignment.upper(),
-            }
-        )
+        block: dict[str, Any] = {
+            "type": "hyperlink_paragraph",
+            "runs": normalized,
+            "alignment": alignment.upper(),
+        }
+        if text_style is not None:
+            block["text_style"] = text_style
+        if paragraph_style is not None:
+            block["paragraph_style"] = paragraph_style
+        self._session.blocks.append(block)
         return self._session
 
     def add_table_caption(
-        self, label: str, description: str = ""
+        self,
+        label: str,
+        description: str = "",
+        *,
+        style: CaptionStyle | None = None,
     ) -> DocumentSession:
-        return self._add_caption("table_caption", label, description)
+        return self._add_caption("table_caption", label, description, style)
 
     def add_figure_caption(
-        self, label: str, description: str = ""
+        self,
+        label: str,
+        description: str = "",
+        *,
+        style: CaptionStyle | None = None,
     ) -> DocumentSession:
-        return self._add_caption("figure_caption", label, description)
+        return self._add_caption("figure_caption", label, description, style)
 
     def _add_caption(
-        self, kind: str, label: str, description: str = ""
+        self,
+        kind: str,
+        label: str,
+        description: str = "",
+        style: CaptionStyle | None = None,
     ) -> DocumentSession:
         if not isinstance(label, str) or not label.strip():
             raise GwscliError("caption label must be a non-empty string.")
         if not isinstance(description, str):
             raise GwscliError("caption description must be a string.")
-        self._session.blocks.append(
-            {"type": kind, "label": label, "description": description}
-        )
+        _check_style(style, CaptionStyle, "style")
+        block: dict[str, Any] = {
+            "type": kind,
+            "label": label,
+            "description": description,
+        }
+        if style is not None:
+            block["style"] = style
+        self._session.blocks.append(block)
         return self._session
 
 

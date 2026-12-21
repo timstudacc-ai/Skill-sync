@@ -12,6 +12,7 @@ from ..writer_common import (
     _block_paragraph_specs,
 )
 from .hyperlink_writer import HyperlinkWriter
+from .style_renderer import merge_paragraph_style, merge_text_style
 
 
 class ListWriter:
@@ -65,7 +66,10 @@ class ListWriter:
         tab_kwargs: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
         kind = block.get("type")
-        if kind == "hyperlink_list":
+        style = block.get("style")
+        if style is not None and style.preset is not None:
+            preset = style.preset
+        elif kind == "hyperlink_list":
             preset = NUMBERED_PRESET if block.get("ordered") else BULLET_PRESET
         else:
             preset = BULLET_PRESET if kind == "bullet_list" else NUMBERED_PRESET
@@ -97,6 +101,44 @@ class ListWriter:
                     }
                 }
             )
+        if style is not None and style.paragraph_style is not None:
+            paragraph_style, fields = merge_paragraph_style(
+                {}, [], style.paragraph_style
+            )
+            if fields:
+                for start, end in ranges:
+                    requests.append(
+                        {
+                            "updateParagraphStyle": {
+                                "range": {
+                                    "startIndex": start,
+                                    "endIndex": max(start, end - 1),
+                                    **tab_kwargs,
+                                },
+                                "paragraphStyle": paragraph_style,
+                                "fields": ",".join(fields),
+                            }
+                        }
+                    )
+        if style is not None and style.text_style is not None:
+            text_style, fields = merge_text_style(
+                {}, [], style.text_style
+            )
+            if fields:
+                for start, end in ranges:
+                    requests.append(
+                        {
+                            "updateTextStyle": {
+                                "range": {
+                                    "startIndex": start,
+                                    "endIndex": max(start, end - 1),
+                                    **tab_kwargs,
+                                },
+                                "textStyle": text_style,
+                                "fields": ",".join(fields),
+                            }
+                        }
+                    )
         if kind == "hyperlink_list":
             requests.extend(self.insert_hyperlink(block, ranges, tab_kwargs))
         return requests

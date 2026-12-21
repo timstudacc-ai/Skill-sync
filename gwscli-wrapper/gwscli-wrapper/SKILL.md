@@ -128,6 +128,59 @@ if not all(checks.values()):
     raise RuntimeError(f"Document verification failed: {checks}")
 ```
 
+### Formatting overrides
+
+Formatting is optional and block-level. Import the immutable style value objects from `gwscli_wrapper.styles` and pass them as keyword arguments; omitted styles preserve the existing writer defaults byte-for-byte.
+
+```python
+from gwscli_wrapper.styles import (
+    BorderStyle,
+    CaptionStyle,
+    ParagraphStyle,
+    TableCellStyle,
+    TableStyle,
+    TextStyle,
+)
+from gwscli_wrapper.writing_docs import DocumentSession
+
+document = DocumentSession.open("DOCUMENT_ID")
+builder = document.builder
+builder.add_paragraph(
+    "Body text.",
+    text_style=TextStyle(font_family="Arial", font_size=11),
+    paragraph_style=ParagraphStyle(alignment="JUSTIFIED", indent_start=36),
+)
+builder.add_table_caption(
+    "Table 1.",
+    "Description",
+    style=CaptionStyle(description_text_style=TextStyle(italic=False)),
+)
+builder.add_table(
+    ["Column A", "Column B"],
+    [["value", "value"]],
+    style=TableStyle(
+        header_text_style=TextStyle(font_family="Arial", font_size=11),
+        body_cell_style=TableCellStyle(
+            border=BorderStyle(width=0.5, color=(0.0, 0.0, 0.0)),
+            padding_left=5,
+        ),
+    ),
+)
+builder.add_glossary_table(
+    [["API", "Application Programming Interface"]],
+    style=TableStyle(body_text_style=TextStyle(font_size=10)),
+    first_column_text_style=TextStyle(bold=True),
+    column_widths=[120, 331.28],
+)
+```
+
+- Sizes are raw numbers in points (`14`, `16`); colors are RGB float triples `(red, green, blue)` in `0..1`. Value objects validate their inputs and stay free of Docs JSON.
+- The rendering layer converts style objects into `updateTextStyle`, `updateParagraphStyle`, table cell/row/column, and list requests. Overrides are direct per-block requests; the writer does not touch `namedStyles` or `documentStyle`.
+- Defaults are unchanged. Caption labels remain bold+italic and descriptions italic unless a `CaptionStyle` explicitly sets `False`; table headers remain bold with the default gray fill and 0.5 pt borders; table header rows remain pinned; lists use their existing presets; data tables keep equal-width defaults; glossary tables keep zero-width borders, bold first column, and no width requests unless `column_widths` is supplied.
+- Font family and weight are independent: passing `font_family` alone emits `weightedFontFamily: {"fontFamily": ...}` without synthesizing weight `400`. Pass `font_weight` explicitly (100–900 in steps of 100) when a weight is needed. `bold` and `font_weight` are emitted verbatim if both are supplied.
+- Limits: no arbitrary per-run styled spans; data tables support header-row and body-cell styles only (no generic first-column data-table style); `TableCellStyle.background_color=None` leaves the default header fill in place, so callers can replace the fill color but cannot express "no fill"; inline-image borders and margins are not exposed by the Docs batchUpdate API; glossary tables remain a configurable compatibility helper whose company-specific profile belongs to the consuming skill.
+- See `references/gwscli-json-payload.md` for observed Docs JSON shapes and `references/gwscli-formatting-plan.md` for the design and compatibility rules.
+
 ### Hyperlinks
 
 Hyperlink authoring is split between a base service and the structure that holds the link:
@@ -266,4 +319,4 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 
 ## Scope and related capabilities
 
-This skill covers plain-content reading, optional read-only comment and suggestion callouts, and the general workflow for regenerating or updating a Google Doc body. Comment writing, thread resolution, and suggestion acceptance are out of scope. Company-specific report structure, templates, and presentation rules are consumed from a separate skill (for Alnicko reports, `google-docs-report`), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells; it does not set fonts, and its current caption renderer applies italics that some consumers override. The read path ignores link styles, so links do not round-trip through the Markdown read.
+This skill covers plain-content reading, optional read-only comment and suggestion callouts, and the general workflow for regenerating or updating a Google Doc body. Comment writing, thread resolution, and suggestion acceptance are out of scope. Company-specific report structure, templates, and presentation rules are consumed from a separate skill (for Alnicko reports, `google-docs-report`), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells. It can apply optional block-level fonts, sizes, colors, paragraph spacing and indentation, list presets, and table/glossary formatting through `gwscli_wrapper.styles`; defaults stay unchanged, and explicit `TextStyle(italic=False)` or caption styles can override the default caption italics. The read path ignores link styles, so links do not round-trip through the Markdown read.

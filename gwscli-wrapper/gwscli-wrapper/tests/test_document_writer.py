@@ -29,6 +29,12 @@ from gwscli_wrapper.rendering_docs import (
     ParagraphWriter,
 )
 from gwscli_wrapper.rendering_docs.image_renderer import ImageRenderer
+from gwscli_wrapper.styles import (
+    BorderStyle,
+    TableCellStyle,
+    TableStyle,
+    TextStyle,
+)
 
 
 def _paragraph(
@@ -295,7 +301,11 @@ class NewDocumentTests(unittest.TestCase):
         session.builder.add_table_caption("Table 1", "Caption.")
         session.builder.add_figure_caption("Figure 1", "Caption.")
         session.builder.add_table(["H1", "H2"], [["a", "b"]])
-        session.builder.add_glossary_table([("term", "definition")])
+        session.builder.add_table(
+            [],
+            [["term", "definition"]],
+            header_rows=0,
+        )
         session.builder.add_page_break()
         mocked.assert_not_called()
         self.assertEqual(len(session.blocks), 9)
@@ -553,10 +563,20 @@ class SavePipelineTests(unittest.TestCase):
         self.assertIn("D9D9D9".lower() if False else "0.85", dumped)
         self.assertIn("0.5", dumped)
 
-    def test_glossary_has_no_header_and_zero_borders(self):
+    def test_headerless_table_has_no_header_and_body_styles(self):
         elements, *_ = base_elements()
         session, _ = open_session()
-        session.builder.add_glossary_table( [("CPU", "Central unit")])
+        session.builder.add_table(
+            [],
+            [["CPU", "Central unit"]],
+            header_rows=0,
+            style=TableStyle(
+                body_cell_style=TableCellStyle(
+                    border=BorderStyle(width=0.0)
+                )
+            ),
+            first_column_text_style=TextStyle(bold=True),
+        )
         marker = session.regen_start_index
         marker_para = _paragraph("Glossary", start=marker, style="HEADING_1")
         table = _table_element(marker_para["endIndex"], [["", ""]])
@@ -588,6 +608,7 @@ class SavePipelineTests(unittest.TestCase):
             session.save()
         dumped = json.dumps(seen)
         self.assertNotIn("pinTableHeaderRows", dumped)
+        self.assertNotIn("backgroundColor", dumped)
         self.assertIn("magnitude", dumped)
         self.assertIn("borderTop", dumped)
         parsed = [
@@ -605,6 +626,14 @@ class SavePipelineTests(unittest.TestCase):
         ]
         self.assertTrue(widths)
         self.assertTrue(all(value == 0 for value in widths))
+        bold_requests = [
+            request["updateTextStyle"]
+            for request in parsed
+            if "updateTextStyle" in request
+            and request["updateTextStyle"]["textStyle"].get("bold") is True
+        ]
+        self.assertEqual(len(bold_requests), 1)
+        self.assertEqual(bold_requests[0]["range"]["startIndex"], table["table"]["tableRows"][0]["tableCells"][0]["content"][0]["startIndex"])
 
     def test_cli_errors_surface(self):
         session, _ = open_session()
@@ -833,10 +862,16 @@ class RegressionDefectTests(unittest.TestCase):
         self.assertEqual(len(text_styles), 1)
         self.assertLess(text_styles[0]["startIndex"], text_styles[0]["endIndex"])
 
-    def test_empty_glossary_term_produces_no_bold_request(self):
+    def test_empty_headerless_cell_produces_no_bold_request(self):
         session, _ = open_session()
         table = _table_element(1, [["", ""]])
-        block = {"type": "glossary_table", "entries": [["", "definition"]]}
+        block = {
+            "type": "table",
+            "headers": [],
+            "rows": [["", "definition"]],
+            "header_rows": 0,
+            "first_column_text_style": TextStyle(bold=True),
+        }
         table_fill = []
         table_styles = []
         session.renderer.tables.compile_fill(

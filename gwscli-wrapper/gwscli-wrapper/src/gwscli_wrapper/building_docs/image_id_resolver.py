@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ..cli_runner import auth_guidance, is_auth_message
 from ..reading_docs import GwscliError, run_gwscli_json
 
 _DIRECT_DOWNLOAD_URL = "https://drive.google.com/uc?export=download&id={file_id}"
@@ -53,10 +54,8 @@ def _run(
             arguments, operation=operation, timeout=timeout, executable=executable
         )
     except GwscliError as error:
-        from ..writing_docs.document_writer import _auth_guidance, _is_auth_message
-
-        if _is_auth_message(str(error)):
-            raise GwscliError(_auth_guidance(operation)) from error
+        if is_auth_message(str(error)):
+            raise GwscliError(auth_guidance(operation)) from error
         raise
 
 

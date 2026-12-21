@@ -101,7 +101,13 @@ def _block_paragraph_specs(block: Mapping[str, Any]) -> list[dict[str, Any]]:
     if kind == "heading":
         return [{"text": str(block["text"]), "style": f"HEADING_{block['level']}", "alignment": None}]
     if kind == "paragraph":
-        return [{"text": str(block["text"]), "style": "NORMAL_TEXT", "alignment": block["alignment"]}]
+        return [
+            {
+                "text": str(block["text"]),
+                "style": "NORMAL_TEXT",
+                "alignment": block.get("alignment", "JUSTIFIED"),
+            }
+        ]
     if kind == "hyperlink_paragraph":
         return [
             {

@@ -26,7 +26,6 @@ import argparse
 import copy
 import importlib.util
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -34,45 +33,13 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ..building_docs.writer_builder import DocumentBuilder
+from ..cli_runner import auth_guidance as _auth_guidance
+from ..cli_runner import is_auth_message as _is_auth_message
 from ..reading_docs.common import GwscliError, run_gwscli_json
 from ..verification_docs.writer_verifier import DocumentVerifier
 from ..writer_common import (
     _paragraph_text,
 )
-
-
-def _is_auth_message(text: str) -> bool:
-    lowered = text.lower()
-    markers = (
-        "failed to obtain token",
-        "invalid_grant",
-        "invalid_rapt",
-        "unauthorized_client",
-        "insufficient permissions",
-        "caller does not have permission",
-        "permission denied",
-        "forbidden",
-        "credential",
-        "login",
-        "scope",
-        "oauth",
-        "unauthenticated",
-        "unauthorized",
-        "authentication",
-    )
-    if any(marker in lowered for marker in markers):
-        return True
-    return re.search(r"(?<!\w)(401|403)(?!\w)", lowered) is not None
-
-
-def _auth_guidance(operation: str) -> str:
-    return (
-        f"gwscli {operation} failed with an authentication or access error. "
-        "Authorize Docs read/update access manually in your own terminal "
-        "(for example `gwscli auth login` followed by the Docs read/update "
-        "command), then rerun this writer. The writer never starts "
-        "authentication automatically."
-    )
 
 
 class DocumentSession:

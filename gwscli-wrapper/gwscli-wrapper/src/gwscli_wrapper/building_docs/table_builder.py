@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from ..reading_docs import GwscliError
+from ..styles import TableStyle, TextStyle
 
 if TYPE_CHECKING:
     from ..writing_docs import DocumentSession
 
 
+def _check_style(value: Any, expected: type, name: str) -> None:
+    if value is not None and not isinstance(value, expected):
+        raise GwscliError(
+            f"{name} must be a {expected.__name__} or None."
+        )
+
+
 class TableBuilder:
-    """Assembles table and glossary-table blocks."""
+    """Assembles table blocks."""
 
     def __init__(self, session: DocumentSession) -> None:
         self._session = session
@@ -24,14 +32,41 @@ class TableBuilder:
         *,
         caption: str | None = None,
         column_widths: Sequence[float] | None = None,
+        style: TableStyle | None = None,
+        header_rows: int = 1,
+        first_column_text_style: TextStyle | None = None,
     ) -> DocumentSession:
-        if not isinstance(headers, (list, tuple)) or not headers:
-            raise GwscliError("table headers must be a non-empty list.")
-        if any(not isinstance(cell, str) for cell in headers):
-            raise GwscliError("table headers must be strings.")
+        if (
+            not isinstance(header_rows, int)
+            or isinstance(header_rows, bool)
+            or header_rows not in (0, 1)
+        ):
+            raise GwscliError("header_rows must be 0 or 1.")
+        if not isinstance(headers, (list, tuple)):
+            raise GwscliError("table headers must be a list.")
         if not isinstance(rows, (list, tuple)):
             raise GwscliError("table rows must be a list of row lists.")
-        width = len(headers)
+        if header_rows == 1:
+            if not headers:
+                raise GwscliError("table headers must be a non-empty list.")
+            if any(not isinstance(cell, str) for cell in headers):
+                raise GwscliError("table headers must be strings.")
+            width = len(headers)
+        else:
+            if headers:
+                raise GwscliError(
+                    "table headers must be empty when header_rows is 0."
+                )
+            if not rows:
+                raise GwscliError(
+                    "table rows must be a non-empty list when header_rows is 0."
+                )
+            first_row = rows[0]
+            if not isinstance(first_row, (list, tuple)):
+                raise GwscliError("table rows must be a list of row lists.")
+            width = len(first_row)
+            if width == 0:
+                raise GwscliError("table rows must have at least one cell.")
         for row in rows:
             if not isinstance(row, (list, tuple)) or len(row) != width:
                 raise GwscliError(
@@ -55,41 +90,28 @@ class TableBuilder:
                 for value in column_widths
             ):
                 raise GwscliError("column widths must be positive numbers.")
-        self._session.blocks.append(
-            {
-                "type": "table",
-                "headers": list(headers),
-                "rows": [list(row) for row in rows],
-                "caption": caption,
-                "column_widths": (
-                    list(column_widths) if column_widths is not None else None
-                ),
-            }
+        _check_style(style, TableStyle, "style")
+        _check_style(
+            first_column_text_style,
+            TextStyle,
+            "first_column_text_style",
         )
-        return self._session
-
-    def add_glossary_table(self, entries: Sequence[Any]) -> DocumentSession:
-        if not isinstance(entries, (list, tuple)) or not entries:
-            raise GwscliError("glossary entries must be a non-empty list.")
-        normalized: list[list[str]] = []
-        for entry in entries:
-            if isinstance(entry, Mapping):
-                term = entry.get("term", "")
-                definition = entry.get("definition", "")
-            elif isinstance(entry, (list, tuple)) and len(entry) == 2:
-                term, definition = entry
-            else:
-                raise GwscliError(
-                    "glossary entries must be (term, definition) tuples."
-                )
-            if not isinstance(term, str) or not isinstance(definition, str):
-                raise GwscliError(
-                    "glossary term and definition must be strings."
-                )
-            normalized.append([term, definition])
-        self._session.blocks.append(
-            {"type": "glossary_table", "entries": normalized}
-        )
+        block: dict[str, Any] = {
+            "type": "table",
+            "headers": list(headers),
+            "rows": [list(row) for row in rows],
+            "caption": caption,
+            "column_widths": (
+                list(column_widths) if column_widths is not None else None
+            ),
+        }
+        if header_rows != 1:
+            block["header_rows"] = header_rows
+        if style is not None:
+            block["style"] = style
+        if first_column_text_style is not None:
+            block["first_column_text_style"] = first_column_text_style
+        self._session.blocks.append(block)
         return self._session
 
 

@@ -7,10 +7,18 @@ from typing import TYPE_CHECKING, Any
 
 from ..reading_docs import GwscliError
 from ..rendering_docs import ListWriter
+from ..styles import ListStyle
 from .hyperlink_builder import HyperlinkBuilder
 
 if TYPE_CHECKING:
     from ..writing_docs import DocumentSession
+
+
+def _check_style(value: Any, expected: type, name: str) -> None:
+    if value is not None and not isinstance(value, expected):
+        raise GwscliError(
+            f"{name} must be a {expected.__name__} or None."
+        )
 
 
 class ListBuilder:
@@ -21,30 +29,47 @@ class ListBuilder:
         self._items = ListWriter()
         self._hyperlinks = HyperlinkBuilder()
 
-    def add_bullet_list(self, items: Sequence[Any]) -> DocumentSession:
-        return self._add_list("bullet_list", items, ordered=False)
+    def add_bullet_list(
+        self,
+        items: Sequence[Any],
+        *,
+        style: ListStyle | None = None,
+    ) -> DocumentSession:
+        return self._add_list(
+            "bullet_list", items, ordered=False, style=style
+        )
 
-    def add_numbered_list(self, items: Sequence[Any]) -> DocumentSession:
-        return self._add_list("numbered_list", items, ordered=True)
+    def add_numbered_list(
+        self,
+        items: Sequence[Any],
+        *,
+        style: ListStyle | None = None,
+    ) -> DocumentSession:
+        return self._add_list(
+            "numbered_list", items, ordered=True, style=style
+        )
 
     def add_link_list(
         self,
         items: Sequence[Any],
         *,
         ordered: bool = False,
+        style: ListStyle | None = None,
     ) -> DocumentSession:
         if not isinstance(items, (list, tuple)) or not items:
             raise GwscliError("link list items must be a non-empty list.")
+        _check_style(style, ListStyle, "style")
         normalized = [
             {"runs": self._hyperlinks.build_runs(item)} for item in items
         ]
-        self._session.blocks.append(
-            {
-                "type": "hyperlink_list",
-                "ordered": bool(ordered),
-                "items": normalized,
-            }
-        )
+        block: dict[str, Any] = {
+            "type": "hyperlink_list",
+            "ordered": bool(ordered),
+            "items": normalized,
+        }
+        if style is not None:
+            block["style"] = style
+        self._session.blocks.append(block)
         return self._session
 
     def _add_list(
@@ -53,13 +78,16 @@ class ListBuilder:
         items: Sequence[Any],
         *,
         ordered: bool,
+        style: ListStyle | None = None,
     ) -> DocumentSession:
-        self._session.blocks.append(
-            {
-                "type": kind,
-                "items": self._items.normalize_items(items, ordered=ordered),
-            }
-        )
+        _check_style(style, ListStyle, "style")
+        block: dict[str, Any] = {
+            "type": kind,
+            "items": self._items.normalize_items(items, ordered=ordered),
+        }
+        if style is not None:
+            block["style"] = style
+        self._session.blocks.append(block)
         return self._session
 
 

@@ -12,6 +12,11 @@ from ..writer_common import (
     _tab_kwargs,
     _utf16_len,
 )
+from .style_renderer import (
+    merge_paragraph_style,
+    merge_table_cell_style,
+    merge_text_style,
+)
 
 
 class TableWriter:
@@ -22,28 +27,24 @@ class TableWriter:
         block: Mapping[str, Any],
         location: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
-        kind = block.get("type")
-        if kind == "table":
-            return [
-                {
-                    "insertTable": {
-                        "location": dict(location),
-                        "rows": 1 + len(block["rows"]),
-                        "columns": len(block["headers"]),
-                    }
+        if block.get("type") != "table":
+            return []
+        header_rows = self._header_rows(block)
+        if header_rows == 1:
+            rows = 1 + len(block["rows"])
+            columns = len(block["headers"])
+        else:
+            rows = len(block["rows"])
+            columns = len(block["rows"][0]) if block["rows"] else 0
+        return [
+            {
+                "insertTable": {
+                    "location": dict(location),
+                    "rows": rows,
+                    "columns": columns,
                 }
-            ]
-        if kind == "glossary_table":
-            return [
-                {
-                    "insertTable": {
-                        "location": dict(location),
-                        "rows": len(block["entries"]),
-                        "columns": 2,
-                    }
-                }
-            ]
-        return []
+            }
+        ]
 
     def compile_fill(
         self,
@@ -55,6 +56,8 @@ class TableWriter:
         tab_id: str | None,
         usable_width_pt: float | None,
     ) -> None:
+        if block.get("type") != "table":
+            return
         table = table_element.get("table")
         table_start = table_element.get("startIndex")
         if not isinstance(table, Mapping) or not isinstance(table_start, int):
@@ -62,25 +65,64 @@ class TableWriter:
         grid = self._cell_paragraph_ranges(table)
         tab_kwargs = _tab_kwargs(tab_id)
         table_start_location = {"index": table_start, **tab_kwargs}
-
-        if block.get("type") == "table":
-            headers = block["headers"]
-            rows = block["rows"]
-            if len(grid) != 1 + len(rows) or any(len(cells) != len(headers) for cells in grid):
-                raise GwscliError("Read-back table dimensions do not match the request.")
+        style = block.get("style")
+        header_rows = self._header_rows(block)
+        headers = block["headers"]
+        rows = block["rows"]
+        if header_rows == 1:
             values = [headers, *rows]
-            for row_index, (cell_ranges, values_row) in enumerate(zip(grid, values)):
-                for col_index, ((start, _end), value) in enumerate(zip(cell_ranges, values_row)):
-                    if value:
-                        table_fill.append(
-                            {
-                                "insertText": {
-                                    "location": {"index": start, **tab_kwargs},
-                                    "text": value,
-                                }
+            width = len(headers)
+        else:
+            values = list(rows)
+            width = len(rows[0]) if rows else 0
+        if len(grid) != len(values) or any(
+            len(cells) != width for cells in grid
+        ):
+            raise GwscliError(
+                "Read-back table dimensions do not match the request."
+            )
+        header_text_style = (
+            style.header_text_style if style is not None else None
+        )
+        body_text_style = (
+            style.body_text_style if style is not None else None
+        )
+        first_column_text_style = block.get("first_column_text_style")
+        for row_index, (cell_ranges, values_row) in enumerate(zip(grid, values)):
+            is_header = header_rows == 1 and row_index == 0
+            for col_index, ((start, _end), value) in enumerate(
+                zip(cell_ranges, values_row)
+            ):
+                if value:
+                    table_fill.append(
+                        {
+                            "insertText": {
+                                "location": {
+                                    "index": start,
+                                    **tab_kwargs,
+                                },
+                                "text": value,
                             }
+                        }
+                    )
+                if _utf16_len(value) > 0:
+                    if is_header:
+                        text_style, fields = merge_text_style(
+                            {"bold": True},
+                            ["bold"],
+                            header_text_style,
                         )
-                    if row_index == 0 and _utf16_len(value) > 0:
+                    else:
+                        text_style, fields = merge_text_style(
+                            {}, [], body_text_style
+                        )
+                    if col_index == 0 and first_column_text_style is not None:
+                        text_style, fields = merge_text_style(
+                            text_style,
+                            fields,
+                            first_column_text_style,
+                        )
+                    if fields:
                         table_styles.append(
                             {
                                 "updateTextStyle": {
@@ -89,84 +131,156 @@ class TableWriter:
                                         "endIndex": start + _utf16_len(value),
                                         **tab_kwargs,
                                     },
-                                    "textStyle": {"bold": True},
-                                    "fields": "bold",
+                                    "textStyle": text_style,
+                                    "fields": ",".join(fields),
                                 }
                             }
                         )
-            for row_index, cell_ranges in enumerate(grid):
-                for col_index, (start, end) in enumerate(cell_ranges):
-                    cell_ref = {
-                        "tableCellLocation": {
-                            "tableStartLocation": dict(table_start_location),
-                            "rowIndex": row_index,
-                            "columnIndex": col_index,
+            for col_index, (start, end) in enumerate(cell_ranges):
+                cell_ref = {
+                    "tableCellLocation": {
+                        "tableStartLocation": dict(table_start_location),
+                        "rowIndex": row_index,
+                        "columnIndex": col_index,
+                    },
+                    "rowSpan": 1,
+                    "columnSpan": 1,
+                }
+                if is_header:
+                    base_cell_style: dict[str, Any] = {
+                        "borderTop": self._opaque_border(0.5),
+                        "borderBottom": self._opaque_border(0.5),
+                        "borderLeft": self._opaque_border(0.5),
+                        "borderRight": self._opaque_border(0.5),
+                        "backgroundColor": {
+                            "color": {"rgbColor": dict(HEADER_FILL)}
                         },
-                        "rowSpan": 1,
-                        "columnSpan": 1,
                     }
-                    cell_style: dict[str, Any] = {
+                    base_cell_fields = [
+                        "borderTop",
+                        "borderBottom",
+                        "borderLeft",
+                        "borderRight",
+                        "backgroundColor",
+                    ]
+                    cell_override = (
+                        style.header_cell_style if style is not None else None
+                    )
+                else:
+                    base_cell_style = {
                         "borderTop": self._opaque_border(0.5),
                         "borderBottom": self._opaque_border(0.5),
                         "borderLeft": self._opaque_border(0.5),
                         "borderRight": self._opaque_border(0.5),
                     }
-                    fields = "borderTop,borderBottom,borderLeft,borderRight"
-                    if row_index == 0:
-                        cell_style["backgroundColor"] = {
-                            "color": {"rgbColor": dict(HEADER_FILL)}
-                        }
-                        fields += ",backgroundColor"
-                    table_styles.append(
-                        {
-                            "updateTableCellStyle": {
-                                "tableRange": cell_ref,
-                                "tableCellStyle": cell_style,
-                                "fields": fields,
-                            }
-                        }
+                    base_cell_fields = [
+                        "borderTop",
+                        "borderBottom",
+                        "borderLeft",
+                        "borderRight",
+                    ]
+                    cell_override = (
+                        style.body_cell_style if style is not None else None
                     )
-                    table_styles.append(
-                        {
-                            "updateParagraphStyle": {
-                                "range": {
-                                    "startIndex": start,
-                                    "endIndex": end,
-                                    **tab_kwargs,
-                                },
-                                "paragraphStyle": {
-                                    "alignment": "START",
-                                    "indentStart": {"magnitude": 0, "unit": "PT"},
-                                    "indentFirstLine": {"magnitude": 0, "unit": "PT"},
-                                    "spaceAbove": {"magnitude": 0, "unit": "PT"},
-                                    "spaceBelow": {"magnitude": 0, "unit": "PT"},
-                                },
-                                "fields": (
-                                    "alignment,indentStart,indentFirstLine,"
-                                    "spaceAbove,spaceBelow"
-                                ),
-                            }
+                cell_style, cell_fields = merge_table_cell_style(
+                    base_cell_style, base_cell_fields, cell_override
+                )
+                table_styles.append(
+                    {
+                        "updateTableCellStyle": {
+                            "tableRange": cell_ref,
+                            "tableCellStyle": cell_style,
+                            "fields": ",".join(cell_fields),
                         }
+                    }
+                )
+                base_paragraph_style: dict[str, Any] = {
+                    "alignment": "START",
+                    "indentStart": {"magnitude": 0, "unit": "PT"},
+                    "indentFirstLine": {"magnitude": 0, "unit": "PT"},
+                    "spaceAbove": {"magnitude": 0, "unit": "PT"},
+                    "spaceBelow": {"magnitude": 0, "unit": "PT"},
+                }
+                base_paragraph_fields = [
+                    "alignment",
+                    "indentStart",
+                    "indentFirstLine",
+                    "spaceAbove",
+                    "spaceBelow",
+                ]
+                if is_header:
+                    paragraph_override = (
+                        style.header_paragraph_style
+                        if style is not None
+                        else None
                     )
-            widths = block.get("column_widths")
-            if widths is None and usable_width_pt:
-                per_column = float(usable_width_pt) / len(headers)
-                widths = [per_column] * len(headers)
-            if widths is not None:
-                for col_index, value in enumerate(widths):
-                    table_styles.append(
-                        {
-                            "updateTableColumnProperties": {
-                                "tableStartLocation": dict(table_start_location),
-                                "columnIndices": [col_index],
-                                "tableColumnProperties": {
-                                    "width": {"magnitude": float(value), "unit": "PT"},
-                                    "widthType": "FIXED_WIDTH",
-                                },
-                                "fields": "width,widthType",
-                            }
+                else:
+                    paragraph_override = (
+                        style.body_paragraph_style
+                        if style is not None
+                        else None
+                    )
+                paragraph_style, paragraph_fields = merge_paragraph_style(
+                    base_paragraph_style,
+                    base_paragraph_fields,
+                    paragraph_override,
+                )
+                table_styles.append(
+                    {
+                        "updateParagraphStyle": {
+                            "range": {
+                                "startIndex": start,
+                                "endIndex": end,
+                                **tab_kwargs,
+                            },
+                            "paragraphStyle": paragraph_style,
+                            "fields": ",".join(paragraph_fields),
                         }
-                    )
+                    }
+                )
+        if header_rows == 1 and (
+            style is not None and style.header_row_min_height is not None
+        ):
+            table_styles.append(
+                {
+                    "updateTableRowStyle": {
+                        "tableStartLocation": dict(table_start_location),
+                        "rowIndices": [0],
+                        "tableRowStyle": {
+                            "minRowHeight": {
+                                "magnitude": style.header_row_min_height,
+                                "unit": "PT",
+                            }
+                        },
+                        "fields": "minRowHeight",
+                    }
+                }
+            )
+        widths = block.get("column_widths")
+        if widths is None and usable_width_pt:
+            per_column = float(usable_width_pt) / width
+            widths = [per_column] * width
+        if widths is not None:
+            for col_index, value in enumerate(widths):
+                table_styles.append(
+                    {
+                        "updateTableColumnProperties": {
+                            "tableStartLocation": dict(table_start_location),
+                            "columnIndices": [col_index],
+                            "tableColumnProperties": {
+                                "width": {
+                                    "magnitude": float(value),
+                                    "unit": "PT",
+                                },
+                                "widthType": "FIXED_WIDTH",
+                            },
+                            "fields": "width,widthType",
+                        }
+                    }
+                )
+        if header_rows == 1 and (
+            style is None or style.pin_header_row is not False
+        ):
             table_styles.append(
                 {
                     "pinTableHeaderRows": {
@@ -175,79 +289,18 @@ class TableWriter:
                     }
                 }
             )
-        else:
-            entries = block["entries"]
-            if len(grid) != len(entries) or any(len(cells) != 2 for cells in grid):
-                raise GwscliError("Read-back glossary dimensions do not match.")
-            for row_index, (cell_ranges, (term, definition)) in enumerate(zip(grid, entries)):
-                for col_index, ((start, _end), value) in enumerate(zip(cell_ranges, (term, definition))):
-                    if value:
-                        table_fill.append(
-                            {
-                                "insertText": {
-                                    "location": {"index": start, **tab_kwargs},
-                                    "text": value,
-                                }
-                            }
-                        )
-                    if col_index == 0 and _utf16_len(value) > 0:
-                        table_styles.append(
-                            {
-                                "updateTextStyle": {
-                                    "range": {
-                                        "startIndex": start,
-                                        "endIndex": start + _utf16_len(value),
-                                        **tab_kwargs,
-                                    },
-                                    "textStyle": {"bold": True},
-                                    "fields": "bold",
-                                }
-                            }
-                        )
-                for col_index, (start, end) in enumerate(cell_ranges):
-                    zero = {
-                        "color": {"color": {"rgbColor": dict(BLACK_RGB)}},
-                        "width": {"magnitude": 0, "unit": "PT"},
-                        "dashStyle": "SOLID",
-                    }
-                    table_styles.append(
-                        {
-                            "updateTableCellStyle": {
-                                "tableRange": {
-                                    "tableCellLocation": {
-                                        "tableStartLocation": dict(table_start_location),
-                                        "rowIndex": row_index,
-                                        "columnIndex": col_index,
-                                    },
-                                    "rowSpan": 1,
-                                    "columnSpan": 1,
-                                },
-                                "tableCellStyle": {
-                                    "borderTop": dict(zero),
-                                    "borderBottom": dict(zero),
-                                    "borderLeft": dict(zero),
-                                    "borderRight": dict(zero),
-                                },
-                                "fields": "borderTop,borderBottom,borderLeft,borderRight",
-                            }
-                        }
-                    )
-                    table_styles.append(
-                        {
-                            "updateParagraphStyle": {
-                                "range": {"startIndex": start, "endIndex": end, **tab_kwargs},
-                                "paragraphStyle": {
-                                    "alignment": "START",
-                                    "indentStart": {"magnitude": 0, "unit": "PT"},
-                                    "indentFirstLine": {"magnitude": 0, "unit": "PT"},
-                                },
-                                "fields": "alignment,indentStart,indentFirstLine",
-                            }
-                        }
-                    )
 
     @staticmethod
-    def _cell_paragraph_ranges(table: Mapping[str, Any]) -> list[list[tuple[int, int]]]:
+    def _header_rows(block: Mapping[str, Any]) -> int:
+        header_rows = block.get("header_rows", 1)
+        if header_rows not in (0, 1) or isinstance(header_rows, bool):
+            raise GwscliError("header_rows must be 0 or 1.")
+        return header_rows
+
+    @staticmethod
+    def _cell_paragraph_ranges(
+        table: Mapping[str, Any]
+    ) -> list[list[tuple[int, int]]]:
         grid: list[list[tuple[int, int]]] = []
         for row in table.get("tableRows", []) or []:
             if not isinstance(row, Mapping):

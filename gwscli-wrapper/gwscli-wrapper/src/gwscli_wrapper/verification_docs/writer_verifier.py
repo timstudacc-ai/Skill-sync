@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING, Any
 from collections.abc import Mapping
 
 from ..reading_docs import GwscliError
-from ..writer_common import _caption_full_text, _paragraph_text
+from ..styles import CaptionStyle, ListStyle, ParagraphStyle
+from ..writer_common import (
+    _block_paragraph_specs,
+    _caption_full_text,
+    _paragraph_text,
+)
 
 if TYPE_CHECKING:
     from ..writing_docs import DocumentSession
@@ -94,7 +99,7 @@ class DocumentVerifier:
                 isinstance(element, Mapping) and "table" in element for element in generated
             )
             if any(
-                block.get("type") in ("table", "glossary_table") for block in session.blocks
+                block.get("type") == "table" for block in session.blocks
             )
             else True
         )
@@ -139,18 +144,51 @@ class DocumentVerifier:
             ]
             checks["lists_ok"] = bool(bullet_paragraphs)
 
-        needs_body = any(
-            block.get("type") in ("paragraph", "bullet_list", "numbered_list")
-            for block in session.blocks
-        )
-        if needs_body:
-            checks["alignment_ok"] = any(
-                isinstance(element, Mapping)
-                and isinstance(element.get("paragraph"), Mapping)
-                and isinstance(element["paragraph"].get("paragraphStyle"), Mapping)
-                and element["paragraph"]["paragraphStyle"].get("alignment") == "JUSTIFIED"
-                for element in generated
-            )
+        expected_alignments = self._expected_alignments(session.blocks)
+        if expected_alignments:
+            alignment_ok = True
+            after_index: int | None = None
+            for text, expected in expected_alignments:
+                element = None
+                for candidate in generated:
+                    if (
+                        not isinstance(candidate, Mapping)
+                        or "paragraph" not in candidate
+                    ):
+                        continue
+                    start = candidate.get("startIndex")
+                    if (
+                        after_index is not None
+                        and isinstance(start, int)
+                        and start < after_index
+                    ):
+                        continue
+                    if (
+                        _paragraph_text(candidate.get("paragraph")).rstrip("\n")
+                        == text
+                    ):
+                        element = candidate
+                        break
+                if element is None:
+                    alignment_ok = False
+                    continue
+                paragraph = element.get("paragraph")
+                style = (
+                    paragraph.get("paragraphStyle")
+                    if isinstance(paragraph, Mapping)
+                    else None
+                )
+                actual = (
+                    style.get("alignment")
+                    if isinstance(style, Mapping)
+                    else None
+                )
+                if actual != expected:
+                    alignment_ok = False
+                end = element.get("endIndex")
+                if isinstance(end, int):
+                    after_index = end
+            checks["alignment_ok"] = alignment_ok
         else:
             checks["alignment_ok"] = True
 
@@ -180,21 +218,6 @@ class DocumentVerifier:
             checks["tables_ok"] = ok
         else:
             checks["tables_ok"] = True
-
-        glossary_blocks = [
-            block for block in session.blocks if block.get("type") == "glossary_table"
-        ]
-        if glossary_blocks:
-            ok = True
-            for block in glossary_blocks:
-                for term, definition in block["entries"]:
-                    if term and term not in generated_text:
-                        ok = False
-                    if definition and definition not in generated_text:
-                        ok = False
-            checks["glossary_ok"] = ok
-        else:
-            checks["glossary_ok"] = True
 
         needs_break = any(block.get("type") == "page_break" for block in session.blocks)
         if needs_break:
@@ -282,6 +305,58 @@ class DocumentVerifier:
 
         session.last_snapshot = copy.deepcopy(dict(current))
         return checks
+
+    @staticmethod
+    def _expected_alignments(
+        blocks: list[dict[str, Any]],
+    ) -> list[tuple[str, str]]:
+        expected: list[tuple[str, str]] = []
+        for block in blocks:
+            kind = block.get("type")
+            if kind in ("paragraph", "hyperlink_paragraph"):
+                style = block.get("paragraph_style")
+                alignment = (
+                    style.alignment
+                    if isinstance(style, ParagraphStyle)
+                    else None
+                )
+                if alignment is None:
+                    alignment = block.get("alignment", "JUSTIFIED")
+                if kind == "paragraph":
+                    text = str(block["text"])
+                else:
+                    text = _block_paragraph_specs(block)[0]["text"]
+                expected.append((text, alignment))
+            elif kind == "heading":
+                style = block.get("paragraph_style")
+                if isinstance(style, ParagraphStyle) and style.alignment is not None:
+                    expected.append((str(block["text"]), style.alignment))
+            elif kind in (
+                "bullet_list",
+                "numbered_list",
+                "hyperlink_list",
+            ):
+                style = block.get("style")
+                alignment = None
+                if (
+                    isinstance(style, ListStyle)
+                    and style.paragraph_style is not None
+                ):
+                    alignment = style.paragraph_style.alignment
+                if alignment is not None:
+                    for spec in _block_paragraph_specs(block):
+                        expected.append((spec["text"], alignment))
+            elif kind in ("table_caption", "figure_caption"):
+                style = block.get("style")
+                alignment = None
+                if (
+                    isinstance(style, CaptionStyle)
+                    and style.paragraph_style is not None
+                ):
+                    alignment = style.paragraph_style.alignment
+                if alignment is not None:
+                    expected.append((_caption_full_text(block), alignment))
+        return expected
 
     @staticmethod
     def _front_elements(snapshot: Mapping[str, Any], count: int) -> list[Any]:

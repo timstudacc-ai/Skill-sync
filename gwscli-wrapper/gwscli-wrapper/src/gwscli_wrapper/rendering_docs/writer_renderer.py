@@ -288,7 +288,7 @@ class DocumentRenderer:
                     )
                 )
                 after_index = end
-            elif kind in ("table", "glossary_table"):
+            elif kind == "table":
                 element = None
                 for candidate in elements[search_pos:]:
                     if not isinstance(candidate, Mapping) or "table" not in candidate:
@@ -357,7 +357,7 @@ class DocumentRenderer:
             elif kind == "image":
                 flush_text()
                 groups.append(("image", block))
-            elif kind in ("table", "glossary_table"):
+            elif kind == "table":
                 flush_text()
                 groups.append(("table", block))
             else:

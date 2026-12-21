@@ -11,6 +11,7 @@ from ..writer_common import (
     _utf16_len,
 )
 from .hyperlink_writer import HyperlinkWriter
+from .style_renderer import merge_paragraph_style, merge_text_style
 
 
 class ParagraphWriter:
@@ -57,6 +58,16 @@ class ParagraphWriter:
             paragraph_style["indentStart"] = {"magnitude": 0, "unit": "PT"}
             paragraph_style["indentFirstLine"] = {"magnitude": 0, "unit": "PT"}
             fields.extend(["indentStart", "indentFirstLine"])
+        paragraph_override = None
+        if kind in ("table_caption", "figure_caption"):
+            caption_style = block.get("style")
+            if caption_style is not None:
+                paragraph_override = caption_style.paragraph_style
+        else:
+            paragraph_override = block.get("paragraph_style")
+        paragraph_style, fields = merge_paragraph_style(
+            paragraph_style, fields, paragraph_override
+        )
         if fields:
             requests.append(
                 {
@@ -75,6 +86,22 @@ class ParagraphWriter:
             full = spec["text"]
             label = str(block.get("label", ""))
             label_end = start + _utf16_len(label)
+            caption_style = block.get("style")
+            label_text_style = (
+                caption_style.label_text_style
+                if caption_style is not None
+                else None
+            )
+            description_text_style = (
+                caption_style.description_text_style
+                if caption_style is not None
+                else None
+            )
+            label_style, label_fields = merge_text_style(
+                {"bold": True, "italic": True},
+                ["bold", "italic"],
+                label_text_style,
+            )
             requests.append(
                 {
                     "updateTextStyle": {
@@ -83,12 +110,17 @@ class ParagraphWriter:
                             "endIndex": min(label_end, text_end),
                             **tab_kwargs,
                         },
-                        "textStyle": {"bold": True, "italic": True},
-                        "fields": "bold,italic",
+                        "textStyle": label_style,
+                        "fields": ",".join(label_fields),
                     }
                 }
             )
             if _utf16_len(full) > _utf16_len(label):
+                description_style, description_fields = merge_text_style(
+                    {"italic": True},
+                    ["italic"],
+                    description_text_style,
+                )
                 requests.append(
                     {
                         "updateTextStyle": {
@@ -97,34 +129,58 @@ class ParagraphWriter:
                                 "endIndex": text_end,
                                 **tab_kwargs,
                             },
-                            "textStyle": {"italic": True},
-                            "fields": "italic",
+                            "textStyle": description_style,
+                            "fields": ",".join(description_fields),
                         }
                     }
                 )
-        if kind == "paragraph" and (block.get("bold") or block.get("italic")):
-            text_style: dict[str, Any] = {}
-            fields_t: list[str] = []
-            if block.get("bold"):
-                text_style["bold"] = True
-                fields_t.append("bold")
-            if block.get("italic"):
-                text_style["italic"] = True
-                fields_t.append("italic")
-            requests.append(
-                {
-                    "updateTextStyle": {
-                        "range": {
-                            "startIndex": start,
-                            "endIndex": text_end,
-                            **tab_kwargs,
-                        },
-                        "textStyle": text_style,
-                        "fields": ",".join(fields_t),
-                    }
-                }
+        if kind in ("heading", "paragraph"):
+            base_text_style: dict[str, Any] = {}
+            base_text_fields: list[str] = []
+            if kind == "paragraph":
+                if block.get("bold"):
+                    base_text_style["bold"] = True
+                    base_text_fields.append("bold")
+                if block.get("italic"):
+                    base_text_style["italic"] = True
+                    base_text_fields.append("italic")
+            text_style, text_fields = merge_text_style(
+                base_text_style,
+                base_text_fields,
+                block.get("text_style"),
             )
+            if text_fields:
+                requests.append(
+                    {
+                        "updateTextStyle": {
+                            "range": {
+                                "startIndex": start,
+                                "endIndex": text_end,
+                                **tab_kwargs,
+                            },
+                            "textStyle": text_style,
+                            "fields": ",".join(text_fields),
+                        }
+                    }
+                )
         if kind == "hyperlink_paragraph":
+            text_style, text_fields = merge_text_style(
+                {}, [], block.get("text_style")
+            )
+            if text_fields:
+                requests.append(
+                    {
+                        "updateTextStyle": {
+                            "range": {
+                                "startIndex": start,
+                                "endIndex": text_end,
+                                **tab_kwargs,
+                            },
+                            "textStyle": text_style,
+                            "fields": ",".join(text_fields),
+                        }
+                    }
+                )
             requests.extend(self.insert_hyperlink(block, start, end, tab_kwargs))
         return requests
 
