@@ -106,10 +106,12 @@ if not all(checks.values()):
 
 Hyperlink authoring is split between a base service and the structure that holds the link:
 
-- `HyperlinkBuilder` (`building_docs/hyperlink_builder.py`) knows only how to build a hyperlink run. It does not know about paragraphs, lists, or tables; `DocumentBuilder` composes it and exposes the structure-specific entry points.
+- `HyperlinkBuilder` (`building_docs/hyperlink_builder.py`) knows only how to build a hyperlink run. It does not know about paragraphs or lists; `ParagraphBuilder` and `ListBuilder` each contain one and add links in their own structure's format.
 - `HyperlinkWriter` (`rendering_docs/hyperlink_writer.py`) knows only how to compile hyperlink runs into `updateTextStyle` requests with `textStyle.link.url` over the correct UTF-16 ranges. The `ParagraphWriter` and `ListWriter` each contain one and insert links in their own structure's format.
 
-`DocumentBuilder` exposes:
+`DocumentBuilder` (`building_docs/writer_builder.py`) is a facade, not a monolith: it owns one `ParagraphBuilder`, `ListBuilder`, `TableBuilder`, and `ImageBuilder`, and delegates every `add_*` call to the builder that owns that structure. Callers keep using `document.builder`; the sub-builders are reachable as `document.builder.paragraphs`, `.lists`, `.tables`, and `.images`. Page breaks carry no text and need no structure-specific validation, so the facade appends them itself.
+
+For hyperlinks, `DocumentBuilder` exposes:
 
 | Method | Structure | Result |
 | --- | --- | --- |
