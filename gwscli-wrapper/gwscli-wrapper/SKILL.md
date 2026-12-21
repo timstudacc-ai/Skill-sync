@@ -1,11 +1,11 @@
 ---
 name: gwscli-wrapper
-description: Read Google Docs or Sheets through gwscli and return their content as Markdown without recreating visual formatting. Use this skill when a user asks to extract, summarize, inspect, or convert a Google document or spreadsheet by ID. This skill is read-only; do not use it to create or update Workspace files.
+description: Reads Google Docs or Sheets through gwscli and returns their content as Markdown, and provides the general workflow for regenerating or updating the body of an existing Google Doc. Use this skill when a user asks to extract, summarize, inspect, or convert a Google document or spreadsheet by ID, or to update a Google Doc's body from a script. Company-specific report structure and presentation rules live in the google-docs-report skill.
 ---
 
-# GWSCLI Workspace to Markdown
+# GWSCLI Workspace Wrapper (read + body update)
 
-Read a Google Doc or Sheet by ID and return its content as Markdown. The Python wrapper invokes `gwscli`, parses its JSON response, and converts known structures; callers should not construct CLI commands or handle raw JSON.
+Read a Google Doc or Sheet by ID and return its content as Markdown, and regenerate or update the body of an existing Google Doc from a local script. The Python wrapper invokes `gwscli`, parses its JSON response, and converts known structures; callers should not construct CLI commands or handle raw JSON. Document-structure and presentation rules for a specific company's reports are not defined here; they live in the consuming skill (for Alnicko reports, `google-docs-report`).
 
 ## Environment and installation
 
@@ -18,7 +18,7 @@ source .venv/bin/activate
 python -m pip install -e .
 ```
 
-The editable install exposes the `gwscli-wrapper` command inside the venv. Without activation, use the venv binaries directly: `.venv/bin/python -m gwscli_wrapper ...` or `.venv/bin/gwscli-wrapper ...`. `gwscli` itself must already be on `PATH`; the wrapper shells out to it. Python 3.10 or newer is required.
+The editable install exposes the `gwscli-wrapper` (read) and `gwscli-wrapper-writer` (write) commands inside the venv. Without activation, use the venv binaries directly: `.venv/bin/python -m gwscli_wrapper ...` or `.venv/bin/gwscli-wrapper ...`. `gwscli` itself must already be on `PATH`; the wrapper shells out to it. Python 3.10 or newer is required.
 
 ## Input contract
 
@@ -45,15 +45,197 @@ Do not fabricate headings from paragraph styles, values, or missing content.
 
 For an explicit range, read the returned `range` and `values` rows. Without a range, read each tab's grid data, preferring `formattedValue` and falling back to `effectiveValue` then `userEnteredValue`. Formatting metadata is ignored. Rows are padded to equal width, pipes are escaped, and embedded line breaks become `<br>`. The first row is rendered as the Markdown table header. Include the spreadsheet and tab/range names when available.
 
+## Updating an existing Google Doc (general workflow)
+
+Use this workflow to regenerate or update the body of an existing native Google Doc from a local script. It is the general mechanics for any such update; the structure and presentation requirements of the particular document are defined by the consuming skill (for Alnicko reports, `google-docs-report`).
+
+### Generation path
+
+1. The user creates a native Google Doc from the chosen template in Drive and provides its document ID. The wrapper does not copy the template, create a new document, or fill title-page fields.
+2. Open the document with `DocumentSession.open()`, then use `document.builder` to define the complete body from the first Heading 1 onward.
+3. Call `document.save()` after explicit user confirmation. The wrapper replaces only the generated body, preserving the document ID and all front matter before the regeneration marker.
+4. Call `document.verify()` and review the read-back result before delivery.
+
+Only `save()` performs remote writes; builder calls only assemble and validate blocks in memory. For a script runner, put only the `build(document)` function in the local report script; the runner owns the session, save, and verification lifecycle:
+
+```bash
+source /path/to/gwscli-wrapper/.venv/bin/activate
+gwscli-wrapper-writer \
+  --document-id="DOCUMENT_ID" \
+  --script="/path/to/report.py"
+```
+
+Pass `--start-marker="Existing marker"` when the first Heading 1 is not the intended regeneration point. Pass `--tab-id="TAB_ID"` for a multi-tab document. Never call `save()` inside `build()` when using the runner, because that would write twice.
+
+**Python API:**
+
+```python
+from gwscli_wrapper.writing_docs import DocumentSession
+
+
+def build(document):
+    builder = document.builder
+    builder.add_heading("1. Introduction", level=1)
+    builder.add_paragraph("Body text here.")
+    builder.add_bullet_list(["Item 1", "Item 2"])
+    builder.add_numbered_list(["Step 1", "Step 2"])
+    builder.add_hyperlink("Hubstaff task", "https://hubstaff.example/tasks/1")
+    builder.add_linked_paragraph(
+        ["See the ", {"text": "deployment guide", "url": "https://example/guide"}, "."]
+    )
+    builder.add_link_list(
+        [["Ref 1 - ", ("Hubstaff task", "https://hubstaff.example/tasks/1")]],
+        ordered=True,
+    )
+    builder.add_table_caption("Table 1.", "Description")
+    builder.add_table(headers=["Col A", "Col B"], rows=[["val1", "val2"]])
+    builder.add_glossary_table([["API", "Application Programming Interface"]])
+    builder.add_figure_caption("Figure 1.", "Description")
+    builder.add_page_break()
+
+
+document = DocumentSession.open("DOCUMENT_ID")
+build(document)
+document.save()
+checks = document.verify()
+if not all(checks.values()):
+    raise RuntimeError(f"Document verification failed: {checks}")
+```
+
+### Hyperlinks
+
+Hyperlink authoring is split between a base service and the structure that holds the link:
+
+- `HyperlinkBuilder` (`building_docs/hyperlink_builder.py`) knows only how to build a hyperlink run. It does not know about paragraphs, lists, or tables; `DocumentBuilder` composes it and exposes the structure-specific entry points.
+- `HyperlinkWriter` (`rendering_docs/hyperlink_writer.py`) knows only how to compile hyperlink runs into `updateTextStyle` requests with `textStyle.link.url` over the correct UTF-16 ranges. The `ParagraphWriter` and `ListWriter` each contain one and insert links in their own structure's format.
+
+`DocumentBuilder` exposes:
+
+| Method | Structure | Result |
+| --- | --- | --- |
+| `add_hyperlink(text, url, *, alignment="START")` | paragraph | a paragraph that is one link |
+| `add_linked_paragraph(runs, *, alignment="JUSTIFIED")` | paragraph | a paragraph with inline plain and linked runs |
+| `add_link_list(items, *, ordered=False)` | bulleted/numbered list | a list whose items carry inline links |
+
+A *run* is a plain string, a `{"text", "url"}` mapping, or a `(text, url)` pair. `save()` emits the links as `updateTextStyle` requests with `textStyle.link.url`; `verify()` returns `links_ok`, which is true when every expected URL is present in the saved document. Table cells remain plain text: `add_table` does not take runs, so hyperlinks inside table cells are not yet supported.
+
+### Update workflow
+
+Use the update workflow when the user supplies an existing document ID and asks to bring the document in line with the repository. It replaces the generation path above; the wrapper mechanics still apply.
+
+#### Preconditions (halt instead of guessing)
+
+- Require a concrete document ID, the repository root, the documentation artifacts directory (for example `Artifacts/documents/`), and the inputs that describe the change. If any is empty, `TBD`, or a placeholder such as "were attached", stop and ask the user. Do not search for a document to update and do not regenerate from memory.
+- The update is read-only for the implementation. Never edit source, tests, configuration, or deployment files. Write only documentation artifacts: the regeneration script, the discrepancy report, the change summary, the links ledger, and rendered diagram files.
+- Require explicit approval of the full draft before any remote write.
+
+#### Establish the current state
+
+1. Read the current document: the raw Docs JSON, for structure, tables, inline images, and link styles, and the Markdown rendering, for text.
+2. Read the implementation for the behavior the user wants documented: data flow, configuration surface, error handling, and tests.
+3. Inventory the document by section: headings, tables, figures, links, and the front matter.
+4. Compare the current document against the behavior the user wants documented. The live document and the current implementation are the only sources; do not rely on stored notes or earlier summaries.
+
+#### Discrepancy report (artifact 1)
+
+Write `<document>_discrepancies.md` with two parts:
+
+1. **Discrepancies**: one row per documented claim that the implementation contradicts, with the documented statement, the observed behavior, and the code or test that shows it.
+2. **Changes since the last update**: one row per behavior that the document does not describe yet.
+
+Separate missing content from wrong content. Do not list a change that cannot be tied to observed behavior.
+
+#### Interview gate (mandatory)
+
+Stop and ask the user why each behavioral change was made. Code shows what changed, never why. Do not draft the body and do not estimate a rationale. If the user declines to answer, leave the reason out of the document; never invent one.
+
+#### Self-contained document (hard rule)
+
+The regenerated body states the current mechanism and its reasons. It never narrates the update itself:
+
+- Never write "was removed", "previously", "now", "instead of", or any comparison with an earlier version.
+- Never mention the regeneration, the script, the review, or the document's own history inside the body.
+- Wrong: "The idempotency key was removed because its expiry cannot be compared."
+- Correct: "To avoid duplicate sends, the service stores the task id and the send time in a local journal. Before each send it loads the journal and skips the task when the stored entry is younger than one day."
+
+The history/change table carries the update history; the body carries only the current design.
+
+#### Content constraints
+
+- Describe functional roles and behavior. Do not name source files, modules, classes, functions, or configuration variables in the body. Stable external interfaces, such as a public API route or a wire-format field, may keep their literal name.
+- Do not hard-code configurable values in narrative: "at the configured interval", never a specific default; "at the scheduled time", never a clock time.
+- Support every claim with the implementation or with the user's answer.
+- Run the `no-ai-slop` skill over the complete body draft and apply its corrections before the draft review.
+
+#### Preserve references and links
+
+Regeneration replaces the reference section, so its links must be re-created as part of the regenerated body — not patched in afterwards.
+
+1. Before drafting, read the raw Docs JSON and record every link in the reference section as `{label, url}` in a links ledger next to the script.
+2. Add those links to the generation script so the body is regenerated with its hyperlinks already in place. Use `builder.add_hyperlink(label, url)` for a standalone link line, `builder.add_linked_paragraph(runs)` for inline links inside a paragraph, or `builder.add_link_list(items, ordered=True)` for a numbered reference list whose items carry links; the wrapper renders the links as real hyperlinks (see the Generation path section).
+3. Smart chips cannot be read or written through the Docs API. If the reference section uses chips, tell the user they must be re-added in the Docs UI after regeneration; do not silently drop them.
+
+The reader still ignores link styles, so links in an existing document do not round-trip through the Markdown read; capture them from the raw Docs JSON as described here.
+
+#### Precise table-row insertion
+
+When the document carries a history or change table above the regeneration marker, the wrapper cannot edit it, so a row must be inserted with a targeted patch. The columns and meaning of that row are defined by the consuming skill.
+
+1. Keep a ledger JSON next to the script with one row per regeneration.
+2. After the body save, read the raw JSON; locate the history heading and the first table after it; confirm the table column count matches the ledger.
+3. Insert exactly one row at the end of that table (`insertTableRow` below the last row), then write the ledger values into the new cells with `insertText`, highest cell index first, copying the formatting of the row above.
+4. Read back and confirm the row count increased by one, the values match, and no existing row changed.
+5. Halt on a missing table, a column mismatch, or any change to an existing row. Never rebuild or delete the history table.
+
+#### Diagrams (drawio and images)
+
+The builder inserts raster images only. It cannot embed a drawio source, and an inline drawing in the document cannot be read back as a diagram.
+
+1. Before saving, check the artifacts directory for an existing `.drawio` source for each diagram. When it exists, render it to PNG and add it with `add_image`, then continue.
+2. Otherwise read the raw JSON and inventory every inline image by the heading it sits under and by its description or alt text.
+3. When the description stores the diagram source, extract it, save it next to the script as `<name>.drawio`, render it to PNG (`drawio --export --format png --output <name>.png <name>.drawio`), and add it with `add_image(path=<png>, name=<name>, alt=<description>)` plus a figure caption.
+4. When the inline image has no recoverable source, download it from its Drive ID (`contentUri` or `sourceUri`) into the artifacts directory and add it with `add_image`.
+5. Keep the `.drawio` source and the rendered PNG next to the script. The script is the source of truth; the document is one of its products.
+6. When a diagram exists in the document but cannot be recovered, halt and ask the user to export it. Never replace a diagram with a text placeholder and never drop it silently.
+7. Verify the image count after save. A missing or extra image is a failed update.
+
+#### Draft review gate
+
+Present in the chat, before any write:
+
+1. The full body as Markdown, section by section.
+2. The change summary.
+3. The planned history table row.
+4. The link list and the diagram list.
+
+Wait for explicit approval. If the user edits the text, revise the draft and show the affected sections again; approval does not carry over to a revision the user has not seen.
+
+#### Change summary format (artifact 2)
+
+`Section X.X : Description of changes.` One line per changed section, at most 20 words after the colon, one sentence. Write it as a Markdown list and save it as `<document>_changelog.md`. Cover every changed section once; add no introduction and no recap.
+
+#### Update sequence
+
+1. Check preconditions and establish the current state.
+2. Read the live document; capture links and diagrams.
+3. Write the discrepancy report; run the interview gate; stop for answers.
+4. Rewrite the generation script body; run the `no-ai-slop` pass; check self-containment.
+5. Run the draft review; obtain explicit approval.
+6. Run the wrapper writer and save.
+7. Restore or re-add links; insert the history row; run `document.verify()` and the read-back checks for links, history row, images, and headings.
+8. Deliver the document URL, the discrepancy report, and the change summary.
+
 ## Safety and errors
 
-- The wrapper invokes only read-only Docs and Sheets commands. Do not add update, append, clear, create, share, trash, or other write operations.
+- The read path invokes only read-only Docs and Sheets commands. Do not add update, append, clear, create, share, trash, or other write operations to the reading workflow.
+- The write path performs a remote write only through `document.save()` and only after the user gives explicit confirmation immediately before the write. Treat any other remote write (link re-add, history-row insert) as equally gated and reviewed.
 - The wrapper must never initiate `gwscli auth login`. If authentication is missing or access is denied, stop and ask the user to authorize access in their own terminal.
 - Do not guess missing IDs or response fields. If the CLI is unavailable, the command fails, or the JSON shape is unexpected, return a clear error and do not present partial content as complete.
 - Pass subprocess arguments as a list with `shell=False`; the ID is user input.
 - Keep the Markdown faithful to the returned content. Do not fabricate missing text or formatting.
 - Apply the finite subprocess timeout and report timeouts clearly.
+- The wrapper uses staged read/delete/read/insert/read/format operations with revision checks. These stages are not one transaction, so a later failure must be reported and inspected rather than hidden or blindly retried.
 
 ## Scope and related capabilities
 
-This skill covers plain-content reading only. Formatted Google Docs writing is implemented separately in `gwscli_wrapper.writing_docs` (`DocumentSession`) and is consumed by the `google-docs-report` skill; it is not part of this read-only workflow. Image insertion in that writer uses Pillow, which the base install provides.
+This skill covers plain-content reading and the general workflow for regenerating or updating a Google Doc body. Company-specific report structure, templates, and presentation rules are consumed from a separate skill (for Alnicko reports, `google-docs-report`), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells; it does not set fonts, and its current caption renderer applies italics that some consumers override. The read path ignores link styles, so links do not round-trip through the Markdown read.
