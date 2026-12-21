@@ -231,6 +231,55 @@ class DocumentVerifier:
         else:
             checks["images_ok"] = True
 
+        expected_urls: list[str] = []
+        for block in session.blocks:
+            kind = block.get("type")
+            if kind == "hyperlink_paragraph":
+                expected_urls.extend(
+                    run["url"] for run in block["runs"] if run.get("url")
+                )
+            elif kind == "hyperlink_list":
+                for item in block["items"]:
+                    expected_urls.extend(
+                        run["url"] for run in item["runs"] if run.get("url")
+                    )
+        if expected_urls:
+            found_urls: set[str] = set()
+
+            def _collect_link_urls(element: Any) -> None:
+                if not isinstance(element, Mapping):
+                    return
+                paragraph = element.get("paragraph")
+                if isinstance(paragraph, Mapping):
+                    for item in paragraph.get("elements", []) or []:
+                        if not isinstance(item, Mapping):
+                            continue
+                        run = item.get("textRun")
+                        if not isinstance(run, Mapping):
+                            continue
+                        style = run.get("textStyle")
+                        link = style.get("link") if isinstance(style, Mapping) else None
+                        if isinstance(link, Mapping) and isinstance(
+                            link.get("url"), str
+                        ):
+                            found_urls.add(link["url"])
+                table = element.get("table")
+                if isinstance(table, Mapping):
+                    for row in table.get("tableRows", []) or []:
+                        if not isinstance(row, Mapping):
+                            continue
+                        for cell in row.get("tableCells", []) or []:
+                            if not isinstance(cell, Mapping):
+                                continue
+                            for nested in cell.get("content", []) or []:
+                                _collect_link_urls(nested)
+
+            for element in generated:
+                _collect_link_urls(element)
+            checks["links_ok"] = all(url in found_urls for url in expected_urls)
+        else:
+            checks["links_ok"] = True
+
         session.last_snapshot = copy.deepcopy(dict(current))
         return checks
 

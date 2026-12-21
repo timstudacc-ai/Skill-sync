@@ -90,6 +90,11 @@ def _caption_full_text(block: Mapping[str, Any]) -> str:
     return str(label)
 
 
+def _hyperlink_runs_text(runs: Any) -> str:
+    """Return the plain text of a hyperlink run sequence."""
+    return "".join(str(run.get("text", "")) for run in runs or [])
+
+
 def _block_paragraph_specs(block: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Expand one block into one or more plain paragraph insertions."""
     kind = block.get("type")
@@ -97,6 +102,23 @@ def _block_paragraph_specs(block: Mapping[str, Any]) -> list[dict[str, Any]]:
         return [{"text": str(block["text"]), "style": f"HEADING_{block['level']}", "alignment": None}]
     if kind == "paragraph":
         return [{"text": str(block["text"]), "style": "NORMAL_TEXT", "alignment": block["alignment"]}]
+    if kind == "hyperlink_paragraph":
+        return [
+            {
+                "text": _hyperlink_runs_text(block["runs"]),
+                "style": "NORMAL_TEXT",
+                "alignment": block.get("alignment"),
+            }
+        ]
+    if kind == "hyperlink_list":
+        return [
+            {
+                "text": _hyperlink_runs_text(item["runs"]),
+                "style": "NORMAL_TEXT",
+                "alignment": None,
+            }
+            for item in block["items"]
+        ]
     if kind in ("table_caption", "figure_caption"):
         alignment = "START" if kind == "table_caption" else "CENTER"
         return [{"text": _caption_full_text(block), "style": "NORMAL_TEXT", "alignment": alignment}]
@@ -118,6 +140,7 @@ __all__ = [
     "_block_paragraph_specs",
     "_caption_full_text",
     "_clamp_to_segment",
+    "_hyperlink_runs_text",
     "_paragraph_text",
     "_require_session",
     "_segment_end",

@@ -11,10 +11,14 @@ from ..writer_common import (
     NUMBERED_PRESET,
     _block_paragraph_specs,
 )
+from .hyperlink_writer import HyperlinkWriter
 
 
 class ListWriter:
     """Stateless service compiling list structure and bullet-style requests."""
+
+    def __init__(self) -> None:
+        self._hyperlinks = HyperlinkWriter()
 
     def normalize_items(
         self, items: Sequence[Any], *, ordered: bool
@@ -61,7 +65,10 @@ class ListWriter:
         tab_kwargs: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
         kind = block.get("type")
-        preset = BULLET_PRESET if kind == "bullet_list" else NUMBERED_PRESET
+        if kind == "hyperlink_list":
+            preset = NUMBERED_PRESET if block.get("ordered") else BULLET_PRESET
+        else:
+            preset = BULLET_PRESET if kind == "bullet_list" else NUMBERED_PRESET
         requests: list[dict[str, Any]] = []
         for start, end in ranges:
             text_end = max(start, end - 1)
@@ -89,6 +96,26 @@ class ListWriter:
                         "bulletPreset": preset,
                     }
                 }
+            )
+        if kind == "hyperlink_list":
+            requests.extend(self.insert_hyperlink(block, ranges, tab_kwargs))
+        return requests
+
+    def insert_hyperlink(
+        self,
+        block: Mapping[str, Any],
+        ranges: Sequence[tuple[int, int]],
+        tab_kwargs: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Return link requests for list items that carry hyperlink runs."""
+        if block.get("type") != "hyperlink_list":
+            return []
+        requests: list[dict[str, Any]] = []
+        for item, (start, end) in zip(block.get("items", []), ranges):
+            requests.extend(
+                self._hyperlinks.compile_runs(
+                    item.get("runs", []), start, max(start, end - 1), tab_kwargs
+                )
             )
         return requests
 

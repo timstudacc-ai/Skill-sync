@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
 from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from ..reading_docs import GwscliError
 from ..writer_common import (
@@ -205,7 +205,13 @@ class DocumentRenderer:
 
         for block in self._session.blocks:
             kind = block.get("type")
-            if kind in ("heading", "paragraph", "table_caption", "figure_caption"):
+            if kind in (
+                "heading",
+                "paragraph",
+                "table_caption",
+                "figure_caption",
+                "hyperlink_paragraph",
+            ):
                 spec = _block_paragraph_specs(block)[0]
                 element = find_paragraph(spec["text"])
                 start = element.get("startIndex")
@@ -218,14 +224,16 @@ class DocumentRenderer:
                     )
                 )
                 after_index = end
-            elif kind in ("bullet_list", "numbered_list"):
+            elif kind in ("bullet_list", "numbered_list", "hyperlink_list"):
                 ranges: list[tuple[int, int]] = []
                 for spec in _block_paragraph_specs(block):
                     element = find_paragraph(spec["text"])
                     start = element.get("startIndex")
                     end = element.get("endIndex")
                     if not isinstance(start, int) or not isinstance(end, int):
-                        raise GwscliError("Read-back list paragraph is missing indices.")
+                        raise GwscliError(
+                            "Read-back list paragraph is missing indices."
+                        )
                     ranges.append((start, end))
                     after_index = end
                 style_requests.extend(
@@ -295,7 +303,9 @@ class DocumentRenderer:
                     element = candidate
                     break
                 if element is None:
-                    raise GwscliError("Read-back structure is missing an inserted table.")
+                    raise GwscliError(
+                        "Read-back structure is missing an inserted table."
+                    )
                 self.tables.compile_fill(
                     element,
                     block,
@@ -330,9 +340,15 @@ class DocumentRenderer:
 
         for block in self._session.blocks:
             kind = block.get("type")
-            if kind in ("heading", "paragraph", "table_caption", "figure_caption"):
+            if kind in (
+                "heading",
+                "paragraph",
+                "table_caption",
+                "figure_caption",
+                "hyperlink_paragraph",
+            ):
                 text_parts.append(_block_paragraph_specs(block)[0]["text"] + "\n")
-            elif kind in ("bullet_list", "numbered_list"):
+            elif kind in ("bullet_list", "numbered_list", "hyperlink_list"):
                 for spec in _block_paragraph_specs(block):
                     text_parts.append(spec["text"] + "\n")
             elif kind == "page_break":

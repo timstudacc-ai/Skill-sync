@@ -10,13 +10,23 @@ from unittest.mock import patch
 
 from gwscli_wrapper.writing_docs import document_writer as writer
 from gwscli_wrapper.reading_docs import GwscliError
-from gwscli_wrapper.writer_common import _caption_full_text, _utf16_len
+from gwscli_wrapper.writer_common import (
+    NUMBERED_PRESET,
+    _caption_full_text,
+    _utf16_len,
+)
 from gwscli_wrapper.building_docs import (
+    HyperlinkBuilder,
     ImageBuilder,
     ImageIdResolver,
     ImageLoader,
     ImageSizeResolver,
     Size,
+)
+from gwscli_wrapper.rendering_docs import (
+    HyperlinkWriter,
+    ListWriter,
+    ParagraphWriter,
 )
 from gwscli_wrapper.rendering_docs.image_renderer import ImageRenderer
 
@@ -1213,6 +1223,341 @@ class ImageVerificationTests(unittest.TestCase):
         ):
             checks = session.verify()
         self.assertFalse(checks["images_ok"])
+
+
+class HyperlinkBuilderBaseTests(unittest.TestCase):
+    def test_build_run_validates(self):
+        builder = HyperlinkBuilder()
+        self.assertEqual(
+            builder.build_run("label", "https://x"),
+            {"text": "label", "url": "https://x"},
+        )
+        with self.assertRaisesRegex(GwscliError, "text"):
+            builder.build_run("", "https://x")
+        with self.assertRaisesRegex(GwscliError, "url"):
+            builder.build_run("label", " ")
+
+    def test_build_runs_normalizes_forms(self):
+        builder = HyperlinkBuilder()
+        runs = builder.build_runs(
+            [
+                "plain",
+                {"text": "a", "url": "https://a"},
+                ("b", "https://b"),
+                {"text": "c", "url": None},
+            ]
+        )
+        self.assertEqual(
+            runs,
+            [
+                {"text": "plain", "url": None},
+                {"text": "a", "url": "https://a"},
+                {"text": "b", "url": "https://b"},
+                {"text": "c", "url": None},
+            ],
+        )
+        with self.assertRaisesRegex(GwscliError, "non-empty list"):
+            builder.build_runs([])
+        with self.assertRaisesRegex(GwscliError, "each hyperlink run"):
+            builder.build_runs([123])
+
+
+class HyperlinkBuilderMethodTests(unittest.TestCase):
+    def setUp(self):
+        self.session, _ = open_session()
+
+    def test_add_hyperlink_builds_paragraph_block(self):
+        self.session.builder.add_hyperlink("Docs", "https://docs.google.com")
+        block = self.session.blocks[-1]
+        self.assertEqual(block["type"], "hyperlink_paragraph")
+        self.assertEqual(
+            block["runs"],
+            [{"text": "Docs", "url": "https://docs.google.com"}],
+        )
+        self.assertEqual(block["alignment"], "START")
+
+    def test_add_linked_paragraph_mixes_plain_and_link_runs(self):
+        self.session.builder.add_linked_paragraph(
+            ["See ", {"text": "the guide", "url": "https://g"}, " now."]
+        )
+        block = self.session.blocks[-1]
+        self.assertEqual(block["type"], "hyperlink_paragraph")
+        self.assertEqual(
+            [run["text"] for run in block["runs"]],
+            ["See ", "the guide", " now."],
+        )
+        self.assertEqual(block["alignment"], "JUSTIFIED")
+
+    def test_add_link_list_ordered_flag(self):
+        self.session.builder.add_link_list(
+            [["Ref - ", ("Hubstaff", "https://hub")]],
+            ordered=True,
+        )
+        block = self.session.blocks[-1]
+        self.assertEqual(block["type"], "hyperlink_list")
+        self.assertTrue(block["ordered"])
+        self.assertEqual(
+            [run["url"] for run in block["items"][0]["runs"]],
+            [None, "https://hub"],
+        )
+
+    def test_input_validation(self):
+        with self.assertRaisesRegex(GwscliError, "alignment"):
+            self.session.builder.add_hyperlink("x", "https://x", alignment="SIDEWAYS")
+        with self.assertRaisesRegex(GwscliError, "url"):
+            self.session.builder.add_hyperlink("x", "")
+        with self.assertRaisesRegex(GwscliError, "non-empty list"):
+            self.session.builder.add_link_list([])
+
+
+class HyperlinkWriterBaseTests(unittest.TestCase):
+    def test_compile_runs_range_and_tab(self):
+        runs = [
+            {"text": "See ", "url": None},
+            {"text": "the", "url": "https://t"},
+            {"text": " doc", "url": None},
+        ]
+        requests = HyperlinkWriter().compile_runs(runs, 10, 30, {"tabId": "t1"})
+        self.assertEqual(len(requests), 1)
+        style = requests[0]["updateTextStyle"]
+        self.assertEqual(style["range"], {"startIndex": 14, "endIndex": 17, "tabId": "t1"})
+        self.assertEqual(style["textStyle"], {"link": {"url": "https://t"}})
+        self.assertEqual(style["fields"], "link")
+
+    def test_compile_runs_uses_utf16_offsets(self):
+        runs = [
+            {"text": "Привет ", "url": None},
+            {"text": "ссылка", "url": "https://c"},
+        ]
+        requests = HyperlinkWriter().compile_runs(runs, 1, 100, {})
+        rng = requests[0]["updateTextStyle"]["range"]
+        self.assertEqual(rng["startIndex"], 8)
+        self.assertEqual(rng["endIndex"], 14)
+
+    def test_plain_runs_emit_nothing(self):
+        requests = HyperlinkWriter().compile_runs(
+            [{"text": "plain", "url": None}], 1, 20, {}
+        )
+        self.assertEqual(requests, [])
+
+
+class ParagraphHyperlinkWriterTests(unittest.TestCase):
+    def test_compile_style_adds_link_and_paragraph_style(self):
+        block = {
+            "type": "hyperlink_paragraph",
+            "runs": [{"text": "a", "url": "https://a"}],
+            "alignment": "START",
+        }
+        requests = ParagraphWriter().compile_style(block, 5, 7, {})
+        self.assertTrue(any("updateParagraphStyle" in req for req in requests))
+        links = [
+            req
+            for req in requests
+            if req.get("updateTextStyle", {}).get("fields") == "link"
+        ]
+        self.assertEqual(len(links), 1)
+        self.assertEqual(
+            links[0]["updateTextStyle"]["range"],
+            {"startIndex": 5, "endIndex": 6},
+        )
+
+    def test_insert_hyperlink_ignores_plain_paragraph(self):
+        self.assertEqual(
+            ParagraphWriter().insert_hyperlink({"type": "paragraph"}, 1, 2, {}),
+            [],
+        )
+
+
+class ListHyperlinkWriterTests(unittest.TestCase):
+    def test_compile_styles_adds_bullets_and_link(self):
+        block = {
+            "type": "hyperlink_list",
+            "ordered": True,
+            "items": [
+                {
+                    "runs": [
+                        {"text": "Ref - ", "url": None},
+                        {"text": "Hub", "url": "https://h"},
+                    ]
+                }
+            ],
+        }
+        requests = ListWriter().compile_styles(block, [(30, 42)], {})
+        presets = [
+            req["createParagraphBullets"]["bulletPreset"]
+            for req in requests
+            if "createParagraphBullets" in req
+        ]
+        self.assertEqual(presets, [NUMBERED_PRESET])
+        links = [
+            req
+            for req in requests
+            if req.get("updateTextStyle", {}).get("fields") == "link"
+        ]
+        self.assertEqual(len(links), 1)
+        self.assertEqual(
+            links[0]["updateTextStyle"]["range"],
+            {"startIndex": 36, "endIndex": 39},
+        )
+
+
+class HyperlinkRenderPipelineTests(unittest.TestCase):
+    def test_skeleton_groups_coalesce_hyperlink_text(self):
+        session, _ = open_session()
+        session.blocks = [
+            {
+                "type": "hyperlink_paragraph",
+                "runs": [{"text": "L", "url": "https://l"}],
+                "alignment": "START",
+            },
+            {
+                "type": "hyperlink_list",
+                "ordered": False,
+                "items": [{"runs": [{"text": "a", "url": None}]}],
+            },
+        ]
+        groups = session.renderer._skeleton_groups()
+        self.assertEqual([kind for kind, _ in groups], ["text"])
+        self.assertEqual(groups[0][1], "L\na\n")
+
+    def test_compile_insert_emits_hyperlink_text(self):
+        session, _ = open_session()
+        session.blocks = [
+            {
+                "type": "hyperlink_paragraph",
+                "runs": [{"text": "click", "url": "https://c"}],
+                "alignment": "START",
+            }
+        ]
+        requests = session.renderer.compile_insert(5)
+        self.assertEqual(requests[0]["insertText"]["text"], "click\n")
+
+    def test_compile_formatting_emits_link_request(self):
+        session, _ = open_session()
+        session.blocks = [
+            {
+                "type": "hyperlink_paragraph",
+                "runs": [{"text": "click", "url": "https://c"}],
+                "alignment": "START",
+            }
+        ]
+        elements, title, heading, _old = base_elements()
+        para = _paragraph("click", start=heading["startIndex"], style="NORMAL_TEXT")
+        tail = {
+            "startIndex": para["endIndex"],
+            "endIndex": para["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        styles, fills = session.renderer.compile_formatting([title, para, tail], 1)
+        self.assertFalse(fills)
+        links = [
+            req
+            for req in styles
+            if req.get("updateTextStyle", {}).get("fields") == "link"
+        ]
+        self.assertEqual(len(links), 1)
+        self.assertEqual(
+            links[0]["updateTextStyle"]["textStyle"], {"link": {"url": "https://c"}}
+        )
+
+    def test_compile_formatting_hyperlink_list(self):
+        session, _ = open_session()
+        session.blocks = [
+            {
+                "type": "hyperlink_list",
+                "ordered": True,
+                "items": [
+                    {
+                        "runs": [
+                            {"text": "Ref ", "url": None},
+                            {"text": "L", "url": "https://l"},
+                        ]
+                    }
+                ],
+            }
+        ]
+        elements, title, heading, _old = base_elements()
+        item = _paragraph(
+            "Ref L", start=heading["startIndex"], style="NORMAL_TEXT"
+        )
+        tail = {
+            "startIndex": item["endIndex"],
+            "endIndex": item["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        styles, _fills = session.renderer.compile_formatting([title, item, tail], 1)
+        self.assertTrue(any("createParagraphBullets" in req for req in styles))
+        links = [
+            req
+            for req in styles
+            if req.get("updateTextStyle", {}).get("fields") == "link"
+        ]
+        self.assertEqual(len(links), 1)
+        start = heading["startIndex"]
+        rng = links[0]["updateTextStyle"]["range"]
+        self.assertEqual(rng["startIndex"], start + len("Ref "))
+        self.assertEqual(rng["endIndex"], start + len("Ref L"))
+
+
+class HyperlinkVerificationTests(unittest.TestCase):
+    def _final_payload(self, url):
+        title = _paragraph("Corporate title", start=1, style="TITLE")
+        heading = _paragraph("1 Intro", start=title["endIndex"], style="HEADING_1")
+        para = _paragraph(
+            "See the guide.", start=heading["endIndex"], style="NORMAL_TEXT"
+        )
+        para["paragraph"]["elements"][0]["textRun"]["textStyle"] = {
+            "link": {"url": url}
+        }
+        tail = {
+            "startIndex": para["endIndex"],
+            "endIndex": para["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        return payload_with([title, heading, para, tail], "r2")
+
+    def test_links_ok_when_url_present(self):
+        session, _ = open_session()
+        session.blocks = [
+            {
+                "type": "hyperlink_paragraph",
+                "runs": [{"text": "guide", "url": "https://g"}],
+                "alignment": "START",
+            }
+        ]
+        with patch(
+            "gwscli_wrapper.writing_docs._fetch_resource",
+            return_value=self._final_payload("https://g"),
+        ):
+            checks = session.verify()
+        self.assertTrue(checks["links_ok"])
+
+    def test_links_not_ok_when_url_absent(self):
+        session, _ = open_session()
+        session.blocks = [
+            {
+                "type": "hyperlink_paragraph",
+                "runs": [{"text": "guide", "url": "https://g"}],
+                "alignment": "START",
+            }
+        ]
+        with patch(
+            "gwscli_wrapper.writing_docs._fetch_resource",
+            return_value=self._final_payload("https://other"),
+        ):
+            checks = session.verify()
+        self.assertFalse(checks["links_ok"])
+
+    def test_links_ok_when_no_hyperlinks(self):
+        session, _ = open_session()
+        session.blocks = [{"type": "paragraph", "text": "Body", "bold": False,
+                           "italic": False, "alignment": "JUSTIFIED"}]
+        with patch(
+            "gwscli_wrapper.writing_docs._fetch_resource",
+            return_value=self._final_payload("https://unused"),
+        ):
+            checks = session.verify()
+        self.assertTrue(checks["links_ok"])
 
 
 if __name__ == "__main__":

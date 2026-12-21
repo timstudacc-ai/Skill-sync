@@ -10,10 +10,14 @@ from ..writer_common import (
     _tab_kwargs,
     _utf16_len,
 )
+from .hyperlink_writer import HyperlinkWriter
 
 
 class ParagraphWriter:
     """Stateless service compiling paragraph-area structure and style requests."""
+
+    def __init__(self) -> None:
+        self._hyperlinks = HyperlinkWriter()
 
     def structure_insert(
         self,
@@ -120,7 +124,24 @@ class ParagraphWriter:
                     }
                 }
             )
+        if kind == "hyperlink_paragraph":
+            requests.extend(self.insert_hyperlink(block, start, end, tab_kwargs))
         return requests
+
+    def insert_hyperlink(
+        self,
+        block: Mapping[str, Any],
+        start: int,
+        end: int,
+        tab_kwargs: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Return link requests for a paragraph that carries hyperlink runs."""
+        if block.get("type") != "hyperlink_paragraph":
+            return []
+        text_end = max(start, end - 1)
+        return self._hyperlinks.compile_runs(
+            block.get("runs", []), start, text_end, tab_kwargs
+        )
 
 
 def tab_kwargs_for(tab_id: str | None) -> dict[str, str]:

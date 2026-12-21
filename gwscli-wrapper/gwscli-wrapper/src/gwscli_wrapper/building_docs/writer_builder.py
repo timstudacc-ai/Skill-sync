@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from ..reading_docs import GwscliError
 from ..rendering_docs import ListWriter
 from ..writer_common import VALID_ALIGNMENTS
+from .hyperlink_builder import HyperlinkBuilder
 from .image_builder import ImageBuilder
 
 if TYPE_CHECKING:
@@ -21,6 +22,7 @@ class DocumentBuilder:
         self._session = session
         self._lists = ListWriter()
         self._images = ImageBuilder(session)
+        self._hyperlinks = HyperlinkBuilder()
 
     def add_heading(self, text: str, level: int = 1) -> DocumentSession:
         if not isinstance(text, str) or not text.strip():
@@ -55,6 +57,43 @@ class DocumentBuilder:
         )
         return self._session
 
+    def add_hyperlink(
+        self,
+        text: str,
+        url: str,
+        *,
+        alignment: str = "START",
+    ) -> DocumentSession:
+        runs = [self._hyperlinks.build_run(text, url)]
+        return self._add_hyperlink_paragraph(runs, alignment)
+
+    def add_linked_paragraph(
+        self,
+        runs: Sequence[Any],
+        *,
+        alignment: str = "JUSTIFIED",
+    ) -> DocumentSession:
+        normalized = self._hyperlinks.build_runs(runs)
+        return self._add_hyperlink_paragraph(normalized, alignment)
+
+    def _add_hyperlink_paragraph(
+        self,
+        runs: Sequence[Mapping[str, Any]],
+        alignment: str,
+    ) -> DocumentSession:
+        if not isinstance(alignment, str) or alignment.upper() not in VALID_ALIGNMENTS:
+            raise GwscliError(
+                f"alignment must be one of {', '.join(VALID_ALIGNMENTS)}."
+            )
+        self._session.blocks.append(
+            {
+                "type": "hyperlink_paragraph",
+                "runs": list(runs),
+                "alignment": alignment.upper(),
+            }
+        )
+        return self._session
+
     def _add_caption(self, kind: str, label: str, description: str = "") -> DocumentSession:
         if not isinstance(label, str) or not label.strip():
             raise GwscliError("caption label must be a non-empty string.")
@@ -84,6 +123,20 @@ class DocumentBuilder:
     def add_numbered_list(self, items: Sequence[Any]) -> DocumentSession:
         self._session.blocks.append(
             {"type": "numbered_list", "items": self._lists.normalize_items(items, ordered=True)}
+        )
+        return self._session
+
+    def add_link_list(
+        self,
+        items: Sequence[Any],
+        *,
+        ordered: bool = False,
+    ) -> DocumentSession:
+        if not isinstance(items, (list, tuple)) or not items:
+            raise GwscliError("link list items must be a non-empty list.")
+        normalized = [{"runs": self._hyperlinks.build_runs(item)} for item in items]
+        self._session.blocks.append(
+            {"type": "hyperlink_list", "ordered": bool(ordered), "items": normalized}
         )
         return self._session
 
