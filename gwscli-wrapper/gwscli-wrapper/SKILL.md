@@ -7,6 +7,19 @@ description: Read Google Docs or Sheets through gwscli and return their content 
 
 Read a Google Doc or Sheet by ID and return its content as Markdown. The Python wrapper invokes `gwscli`, parses its JSON response, and converts known structures; callers should not construct CLI commands or handle raw JSON.
 
+## Environment and installation
+
+This directory is a Python project with its own virtual environment (`.venv`). Run the wrapper inside that environment, never with a global `python`. The distribution is `gwscli-wrapper` and the import package is `gwscli_wrapper`.
+
+Activate the venv and install the project from the project root. This installs every runtime dependency, including Pillow for image sizing:
+
+```bash
+source .venv/bin/activate
+python -m pip install -e .
+```
+
+The editable install exposes the `gwscli-wrapper` command inside the venv. Without activation, use the venv binaries directly: `.venv/bin/python -m gwscli_wrapper ...` or `.venv/bin/gwscli-wrapper ...`. `gwscli` itself must already be on `PATH`; the wrapper shells out to it. Python 3.10 or newer is required.
+
 ## Input contract
 
 Use the Python API `read_document(document_id)` or `read_spreadsheet(spreadsheet_id, range_name=None)`. The CLI selects the parser using `--document-type`:
@@ -15,6 +28,8 @@ Use the Python API `read_document(document_id)` or `read_spreadsheet(spreadsheet
 python -m gwscli_wrapper --document-type docs --document-id ID [--output FILE.md]
 python -m gwscli_wrapper --document-type sheets --document-id ID [--range 'Tab!A1:Z99'] [--output FILE.md]
 ```
+
+These commands assume the project venv is activated. `gwscli-wrapper ...` is the equivalent console script after installation. When working from another directory without activation, call the absolute path to the venv interpreter instead.
 
 With `--output`, the wrapper writes UTF-8 Markdown to that path and reports the destination on stderr; without it, Markdown is written to stdout. The wrapper owns CLI invocation, JSON parsing, and Markdown conversion.
 
@@ -39,6 +54,6 @@ For an explicit range, read the returned `range` and `values` rows. Without a ra
 - Keep the Markdown faithful to the returned content. Do not fabricate missing text or formatting.
 - Apply the finite subprocess timeout and report timeouts clearly.
 
-## Deferred capabilities
+## Scope and related capabilities
 
-Formatting-aware Docs/Sheets reading and strict-formatting Google Docs writing are separate future capabilities. Keep them out of this skill's plain-content workflow until implemented and validated.
+This skill covers plain-content reading only. Formatted Google Docs writing is implemented separately in `gwscli_wrapper.writing_docs` (`DocumentSession`) and is consumed by the `google-docs-report` skill; it is not part of this read-only workflow. Image insertion in that writer uses Pillow, which the base install provides.

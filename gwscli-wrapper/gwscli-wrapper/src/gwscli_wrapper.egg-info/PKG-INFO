@@ -1,0 +1,7 @@
+Metadata-Version: 2.4
+Name: gwscli-wrapper
+Version: 0.1.0
+Summary: Python wrapper around the gwscli CLI for reading and writing Google Docs and Sheets
+Keywords: google-workspace,gwscli,google-docs,google-sheets,markdown
+Requires-Python: >=3.10
+Requires-Dist: Pillow>=9.0

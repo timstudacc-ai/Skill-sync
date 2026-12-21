@@ -1,0 +1,3 @@
+[console_scripts]
+gwscli-wrapper = gwscli_wrapper.__main__:main
+gwscli-wrapper-writer = gwscli_wrapper.writing_docs.document_writer:main

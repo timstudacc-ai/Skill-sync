@@ -93,8 +93,8 @@ class ParseSpreadsheetTests(unittest.TestCase):
 
 
 class ReadSpreadsheetTests(unittest.TestCase):
-    @patch("gwscli_wrapper.common.shutil.which", return_value="/usr/bin/gwscli")
-    @patch("gwscli_wrapper.common.subprocess.run")
+    @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value="/usr/bin/gwscli")
+    @patch("gwscli_wrapper.reading_docs.common.subprocess.run")
     def test_range_read_uses_argument_array(self, run, which):
         run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout=json.dumps(values_response()), stderr=""
@@ -118,8 +118,8 @@ class ReadSpreadsheetTests(unittest.TestCase):
         self.assertFalse(run.call_args.kwargs["shell"])
         which.assert_called_once_with("gwscli")
 
-    @patch("gwscli_wrapper.common.shutil.which", return_value="gwscli")
-    @patch("gwscli_wrapper.common.subprocess.run")
+    @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value="gwscli")
+    @patch("gwscli_wrapper.reading_docs.common.subprocess.run")
     def test_unranged_read_requests_full_grid(self, run, which):
         run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout=json.dumps(spreadsheet_response()), stderr=""

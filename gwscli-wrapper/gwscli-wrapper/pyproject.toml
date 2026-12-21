@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gwscli-wrapper"
+version = "0.1.0"
+description = "Python wrapper around the gwscli CLI for reading and writing Google Docs and Sheets"
+requires-python = ">=3.10"
+keywords = ["google-workspace", "gwscli", "google-docs", "google-sheets", "markdown"]
+dependencies = ["Pillow>=9.0"]
+
+[project.scripts]
+gwscli-wrapper = "gwscli_wrapper.__main__:main"
+gwscli-wrapper-writer = "gwscli_wrapper.writing_docs.document_writer:main"
+
+[tool.setuptools.packages.find]
+where = ["src/"]
+include = ["gwscli_wrapper*"]

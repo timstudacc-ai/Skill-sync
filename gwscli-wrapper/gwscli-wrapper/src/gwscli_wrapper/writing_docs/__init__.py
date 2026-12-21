@@ -1,0 +1,17 @@
+"""Formatted writer session (DocumentSession lifecycle)."""
+
+from .document_writer import (
+    DocumentSession,
+    _fetch_resource,
+    _resolve_regen_point,
+    _resolve_tab_resource,
+    main,
+)
+
+__all__ = [
+    "DocumentSession",
+    "_fetch_resource",
+    "_resolve_regen_point",
+    "_resolve_tab_resource",
+    "main",
+]

@@ -1,0 +1,98 @@
+"""Bulleted/numbered list feature module (ListWriter service)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from ..reading_docs import GwscliError
+from ..writer_common import (
+    BULLET_PRESET,
+    NUMBERED_PRESET,
+    _block_paragraph_specs,
+)
+
+
+class ListWriter:
+    """Stateless service compiling list structure and bullet-style requests."""
+
+    def normalize_items(
+        self, items: Sequence[Any], *, ordered: bool
+    ) -> list[dict[str, str]]:
+        if not isinstance(items, (list, tuple)) or not items:
+            raise GwscliError("list items must be a non-empty list.")
+        normalized: list[dict[str, str]] = []
+        for item in items:
+            if isinstance(item, str):
+                if not item:
+                    raise GwscliError("list item text must be non-empty.")
+                normalized.append({"text": item, "suffix": ""})
+            elif isinstance(item, (list, tuple)) and len(item) == 2:
+                text, suffix = item
+                if not isinstance(text, str) or not text:
+                    raise GwscliError("list item text must be a non-empty string.")
+                if not isinstance(suffix, str):
+                    raise GwscliError("list item suffix must be a string.")
+                normalized.append({"text": text, "suffix": suffix})
+            else:
+                raise GwscliError(
+                    "list items must be strings or (text, suffix) tuples."
+                )
+        return normalized
+
+    def structure_insert(
+        self,
+        block: Mapping[str, Any],
+        location: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        inserts: list[dict[str, Any]] = []
+        kind = block.get("type")
+        if kind in ("bullet_list", "numbered_list"):
+            for spec in reversed(_block_paragraph_specs(block)):
+                inserts.append(
+                    {"insertText": {"location": dict(location), "text": spec["text"] + "\n"}}
+                )
+        return inserts
+
+    def compile_styles(
+        self,
+        block: Mapping[str, Any],
+        ranges: Sequence[tuple[int, int]],
+        tab_kwargs: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        kind = block.get("type")
+        preset = BULLET_PRESET if kind == "bullet_list" else NUMBERED_PRESET
+        requests: list[dict[str, Any]] = []
+        for start, end in ranges:
+            text_end = max(start, end - 1)
+            requests.append(
+                {
+                    "updateParagraphStyle": {
+                        "range": {
+                            "startIndex": start,
+                            "endIndex": text_end,
+                            **tab_kwargs,
+                        },
+                        "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
+                        "fields": "namedStyleType",
+                    }
+                }
+            )
+            requests.append(
+                {
+                    "createParagraphBullets": {
+                        "range": {
+                            "startIndex": start,
+                            "endIndex": text_end,
+                            **tab_kwargs,
+                        },
+                        "bulletPreset": preset,
+                    }
+                }
+            )
+        return requests
+
+
+__all__ = [
+    "ListWriter",
+]

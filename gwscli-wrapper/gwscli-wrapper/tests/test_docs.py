@@ -173,8 +173,8 @@ class ParseDocumentTests(unittest.TestCase):
 
 
 class ReadDocumentTests(unittest.TestCase):
-    @patch("gwscli_wrapper.common.shutil.which", return_value="/usr/bin/gwscli")
-    @patch("gwscli_wrapper.common.subprocess.run")
+    @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value="/usr/bin/gwscli")
+    @patch("gwscli_wrapper.reading_docs.common.subprocess.run")
     def test_invokes_read_command_with_argument_array(self, run, which):
         run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout=json.dumps(docs_response()), stderr=""
@@ -191,21 +191,21 @@ class ReadDocumentTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], 30)
         which.assert_called_once_with("gwscli")
 
-    @patch("gwscli_wrapper.common.shutil.which", return_value=None)
+    @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value=None)
     def test_reports_missing_cli(self, which):
         with self.assertRaisesRegex(GwscliError, "not found on PATH"):
             read_document("doc-id")
 
-    @patch("gwscli_wrapper.common.shutil.which", return_value="gwscli")
-    @patch("gwscli_wrapper.common.subprocess.run")
+    @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value="gwscli")
+    @patch("gwscli_wrapper.reading_docs.common.subprocess.run")
     def test_reports_timeout(self, run, which):
         run.side_effect = subprocess.TimeoutExpired(cmd="gwscli", timeout=2)
 
         with self.assertRaisesRegex(GwscliError, "timed out"):
             read_document("doc-id", timeout=2)
 
-    @patch("gwscli_wrapper.common.shutil.which", return_value="gwscli")
-    @patch("gwscli_wrapper.common.subprocess.run")
+    @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value="gwscli")
+    @patch("gwscli_wrapper.reading_docs.common.subprocess.run")
     def test_reports_cli_failure_and_auth_guidance(self, run, which):
         run.return_value = subprocess.CompletedProcess(
             args=[], returncode=1, stdout="", stderr="permission denied"
@@ -216,8 +216,8 @@ class ReadDocumentTests(unittest.TestCase):
         ):
             read_document("doc-id")
 
-    @patch("gwscli_wrapper.common.shutil.which", return_value="gwscli")
-    @patch("gwscli_wrapper.common.subprocess.run")
+    @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value="gwscli")
+    @patch("gwscli_wrapper.reading_docs.common.subprocess.run")
     def test_reports_invalid_json(self, run, which):
         run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout="not json", stderr=""
