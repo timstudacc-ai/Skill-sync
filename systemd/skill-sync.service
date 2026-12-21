@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync skills repository to agent runtime and git remote
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/user/skills-repo/Skill-sync/sync_skills.sh /home/user/skills-repo/Skill-sync
+Environment=HOME=/home/user
+WorkingDirectory=/home/user/skills-repo/Skill-sync

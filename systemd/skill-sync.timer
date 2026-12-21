@@ -1,0 +1,10 @@
+[Unit]
+Description=Run skill sync every weekday at 10:00
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 10:00:00
+Persistent=true
+Unit=skill-sync.service
+
+[Install]
+WantedBy=timers.target
