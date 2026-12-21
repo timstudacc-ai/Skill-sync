@@ -66,6 +66,7 @@ Based on the user interview, fill in these components:
 - **name**: Skill identifier
 - **description**: When to trigger, what it does. This is the primary triggering mechanism - include both what the skill does AND specific contexts for when to use it. All "when to use" info goes here, not in the body. Note: LLM agents tend to "undertrigger" skills -- to not use them when they'd be useful. To combat this, please make the skill descriptions a little bit "pushy". So for instance, instead of "How to build a simple fast dashboard to display internal company data.", you might write "How to build a simple fast dashboard to display internal company data. Make sure to use this skill whenever the user mentions dashboards, data visualization, internal metrics, or wants to display any kind of company data, even if they don't explicitly ask for a 'dashboard.'"
 - **compatibility**: Required tools, dependencies (optional, rarely needed)
+- **self-contained**: every rule, template, example, and rationale the executing agent needs must live in SKILL.md or in a bundled resource. Do not make an article, blog post, or external page the source of a core instruction. See "Self-contained skills and external references" below.
 - **the rest of the skill :)**
 
 ### Skill Writing Guide
@@ -94,6 +95,7 @@ These word counts are approximate and you can feel free to go longer if needed.
 
 **Key patterns:**
 - Keep SKILL.md under 500 lines; if you're approaching this limit, add an additional layer of hierarchy along with clear pointers about where the model using the skill should go next to follow up.
+- Keep the skill self-contained: every rule lives in SKILL.md or a bundled resource, not behind an external link.
 - Reference files clearly from SKILL.md with guidance on when to read them
 - For large reference files (>300 lines), include a table of contents
 
@@ -107,6 +109,24 @@ cloud-deploy/
     └── azure.md
 ```
 The agent reads only the relevant reference file.
+
+#### Self-contained skills and external references
+
+A skill is read later by an agent that does not have this conversation, the user's links, or the article that inspired the skill. Every rule, template, example, and rationale the executing agent needs must live in SKILL.md or in a bundled resource.
+
+Do not cite a blog post, article, or documentation page as the source of a rule. State the rule and the engineering reason directly. A dangling reference makes the skill non-portable: the executing agent cannot resolve it, may treat it as authority, and may waste time trying to fetch it.
+
+There is one exception: a specific external page is genuinely part of the task, such as an API schema, protocol specification, or vendor documentation. Handle it in one of two ways:
+
+- **Bundle it**: fetch the page, save a Markdown copy under `references/<name>.md`, and point to it from SKILL.md with a clear condition for reading it, e.g. "Read `references/api-schema.md` before writing request bodies." This is preferred because the skill keeps working offline and the content cannot change underneath it.
+- **Link it**: keep the URL in SKILL.md as supporting detail, never as the only place a core instruction exists.
+
+When the reference is a link, verify it before shipping:
+
+1. Check that the URL actually resolves now.
+2. If it does not resolve, the executing agent cannot access it, or the skill must work without network access, fetch it with the `html-to-markdown` skill and save the result under `references/`.
+3. If the page cannot be fetched or converted (paywall, 403, missing tool), omit the reference entirely.
+4. Build the skill without it. In the draft report, tell the user which external reference was dropped and why.
 
 #### Writing Patterns
 
