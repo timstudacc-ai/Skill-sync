@@ -3,13 +3,46 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
+from ..annotations import (
+    collect_comment_anchors,
+    collect_suggestion_ranges,
+    parse_comment_threads,
+    parse_suggestion_threads,
+    place_annotations,
+    render_callout,
+)
 from .common import GwscliError, run_gwscli_json
 
+APPENDIX_HEADING = "## Comments and suggestions outside the rendered text"
 
-def parse_document(payload: Any) -> str:
-    """Convert a gwscli Docs response object to plain-content Markdown."""
+
+@dataclass(frozen=True)
+class _RenderedBlock:
+    text: str
+    start: int | None
+    end: int | None
+    tab_id: str | None
+    is_table: bool = False
+
+
+@dataclass(frozen=True)
+class _TabSection:
+    title: str
+    tab_id: str | None
+    elements: list[Any]
+    document_tab: Mapping[str, Any]
+
+
+def parse_document(
+    payload: Any,
+    *,
+    include_comments: bool = False,
+    include_suggestions: bool = False,
+) -> str:
+    """Convert a gwscli Docs response object to Markdown."""
     if not isinstance(payload, Mapping):
         raise GwscliError("Unexpected Docs response: expected a JSON object.")
 
@@ -22,7 +55,7 @@ def parse_document(payload: Any) -> str:
         title = ""
 
     tabs = document.get("tabs")
-    tab_sections: list[tuple[str, list[Any]]] = []
+    tab_sections: list[_TabSection] = []
     if isinstance(tabs, list) and tabs:
         for tab in tabs:
             if not isinstance(tab, Mapping):
@@ -35,6 +68,9 @@ def parse_document(payload: Any) -> str:
             tab_title = properties.get("title", "")
             if not isinstance(tab_title, str):
                 tab_title = ""
+            tab_id = properties.get("tabId")
+            if not isinstance(tab_id, str) or not tab_id:
+                tab_id = None
             document_tab = tab.get("documentTab")
             body = (
                 document_tab.get("body") if isinstance(document_tab, Mapping) else None
@@ -45,57 +81,146 @@ def parse_document(payload: Any) -> str:
                 raise GwscliError(
                     "Unexpected Docs response: tab is missing 'documentTab.body.content'."
                 )
-            tab_sections.append((tab_title, body["content"]))
+            tab_sections.append(
+                _TabSection(
+                    title=tab_title,
+                    tab_id=tab_id,
+                    elements=body["content"],
+                    document_tab=document_tab,
+                )
+            )
     else:
         body = document.get("body")
         if not isinstance(body, Mapping) or not isinstance(body.get("content"), list):
             raise GwscliError(
                 "Unexpected Docs response: missing tabs and legacy 'body.content'."
             )
-        tab_sections.append(("", body["content"]))
+        tab_sections.append(
+            _TabSection(
+                title="",
+                tab_id=None,
+                elements=body["content"],
+                document_tab={"body": {"content": body["content"]}},
+            )
+        )
 
-    blocks: list[str] = []
+    rendered_tabs = [
+        (tab_section, _render_elements(tab_section.elements, tab_section.tab_id))
+        for tab_section in tab_sections
+    ]
+    show_tab_titles = len(rendered_tabs) > 1
+
+    if include_comments or include_suggestions:
+        comment_threads = parse_comment_threads(document, include_comments)
+        suggestion_threads = parse_suggestion_threads(
+            document, include_suggestions
+        )
+        anchors = collect_comment_anchors(
+            [
+                (tab_section.tab_id, tab_section.document_tab.get("commentAnchors"))
+                for tab_section, _ in rendered_tabs
+            ]
+        )
+        suggestion_ranges = collect_suggestion_ranges(
+            [
+                (tab_section.tab_id, tab_section.document_tab)
+                for tab_section, _ in rendered_tabs
+            ],
+            {thread.suggestion_id for thread in suggestion_threads},
+        )
+        assignments, appendix = place_annotations(
+            comment_threads,
+            suggestion_threads,
+            anchors,
+            suggestion_ranges,
+            [
+                (tab_section.tab_id, blocks)
+                for tab_section, blocks in rendered_tabs
+            ],
+        )
+        sections: list[str] = []
+        if title.strip():
+            sections.append(f"# {title.strip()}")
+        for tab_index, (tab_section, blocks) in enumerate(rendered_tabs):
+            if show_tab_titles and tab_section.title.strip():
+                sections.append(f"## {tab_section.title.strip()}")
+            for block_index, block in enumerate(blocks):
+                sections.append(block.text)
+                for placed in assignments.get((tab_index, block_index), ()):
+                    sections.append(
+                        render_callout(
+                            placed.thread,
+                            include_quote=placed.include_quote,
+                        )
+                    )
+        if appendix:
+            sections.append(APPENDIX_HEADING)
+            for placed in appendix:
+                tab_title = None
+                if placed.tab_index is not None:
+                    tab_title = rendered_tabs[placed.tab_index][0].title
+                sections.append(
+                    render_callout(
+                        placed.thread,
+                        include_quote=True,
+                        tab_title=tab_title,
+                    )
+                )
+        return "\n\n".join(section for section in sections if section).strip()
+
+    sections = []
     if title.strip():
-        blocks.append(f"# {title.strip()}")
-
-    show_tab_titles = len(tab_sections) > 1
-    for tab_title, elements in tab_sections:
-        if show_tab_titles and tab_title.strip():
-            blocks.append(f"## {tab_title.strip()}")
-        blocks.extend(_render_elements(elements))
-
-    return "\n\n".join(block for block in blocks if block).strip()
+        sections.append(f"# {title.strip()}")
+    for tab_section, blocks in rendered_tabs:
+        if show_tab_titles and tab_section.title.strip():
+            sections.append(f"## {tab_section.title.strip()}")
+        sections.extend(block.text for block in blocks)
+    return "\n\n".join(section for section in sections if section).strip()
 
 
 def read_document(
     document_id: str,
     *,
+    include_comments: bool = False,
+    include_suggestions: bool = False,
     timeout: float = 30,
     executable: str | None = None,
 ) -> str:
-    """Read one Google Doc by ID and return its plain-content Markdown."""
+    """Read one Google Doc by ID and return its Markdown."""
     if not isinstance(document_id, str) or not document_id.strip():
         raise GwscliError("document_id must be a non-empty string.")
+    arguments = ["docs", "read_doc", "--documentId", document_id]
+    if include_comments or include_suggestions:
+        arguments.append("--commentsIncluded")
     payload = run_gwscli_json(
-        ["docs", "read_doc", "--documentId", document_id],
+        arguments,
         operation="Docs read",
         timeout=timeout,
         executable=executable,
     )
-    return parse_document(payload)
+    return parse_document(
+        payload,
+        include_comments=include_comments,
+        include_suggestions=include_suggestions,
+    )
 
 
-def _render_elements(elements: list[Any]) -> list[str]:
-    blocks: list[str] = []
+def _render_elements(
+    elements: list[Any], tab_id: str | None
+) -> list[_RenderedBlock]:
+    blocks: list[_RenderedBlock] = []
     for element in elements:
         if not isinstance(element, Mapping):
             raise GwscliError(
                 "Unexpected Docs body structure: each element must be an object."
             )
+        start, end = _element_span(element)
         if "paragraph" in element:
-            block = _render_paragraph(element["paragraph"])
+            text = _render_paragraph(element["paragraph"])
+            is_table = False
         elif "table" in element:
-            block = _render_table(element["table"])
+            text = _render_table(element["table"], tab_id)
+            is_table = True
         elif "tableOfContents" in element:
             table_of_contents = element["tableOfContents"]
             if not isinstance(table_of_contents, Mapping) or not isinstance(
@@ -104,7 +229,9 @@ def _render_elements(elements: list[Any]) -> list[str]:
                 raise GwscliError(
                     "Unexpected Docs response: malformed table of contents."
                 )
-            blocks.extend(_render_elements(table_of_contents.get("content", [])))
+            blocks.extend(
+                _render_elements(table_of_contents.get("content", []), tab_id)
+            )
             continue
         elif "sectionBreak" in element:
             continue
@@ -114,10 +241,25 @@ def _render_elements(elements: list[Any]) -> list[str]:
             ]
             if not element_keys:
                 continue
-            block = f"[Unsupported document element: {element_keys[0]}]"
-        if block:
-            blocks.append(block)
+            text = f"[Unsupported document element: {element_keys[0]}]"
+            is_table = False
+        if text:
+            blocks.append(
+                _RenderedBlock(
+                    text=text,
+                    start=start,
+                    end=end,
+                    tab_id=tab_id,
+                    is_table=is_table,
+                )
+            )
     return blocks
+
+
+def _element_span(
+    element: Mapping[str, Any],
+) -> tuple[int | None, int | None]:
+    return (_optional_int(element.get("startIndex")), _optional_int(element.get("endIndex")))
 
 
 def _render_paragraph(paragraph: Any) -> str:
@@ -155,7 +297,7 @@ def _render_paragraph(paragraph: Any) -> str:
     return text
 
 
-def _render_table(table: Any) -> str:
+def _render_table(table: Any, tab_id: str | None) -> str:
     if not isinstance(table, Mapping) or not isinstance(table.get("tableRows"), list):
         raise GwscliError("Unexpected Docs response: malformed table.")
 
@@ -172,9 +314,9 @@ def _render_table(table: Any) -> str:
                 raise GwscliError(
                     "Unexpected Docs response: table cell content must be a list."
                 )
-            cell_blocks = _render_elements(content)
+            cell_blocks = _render_elements(content, tab_id)
             cell_text = "<br>".join(
-                block.replace("\n", "<br>") for block in cell_blocks
+                block.text.replace("\n", "<br>") for block in cell_blocks
             )
             cells.append(cell_text.replace("|", "\\|").strip())
 
@@ -188,6 +330,12 @@ def _render_table(table: Any) -> str:
     separator = f"| {' | '.join('---' for _ in range(column_count))} |"
     body = [f"| {' | '.join(row)} |" for row in rows[1:]]
     return "\n".join([header, separator, *body])
+
+
+def _optional_int(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
 
 
 __all__ = ["parse_document", "read_document"]

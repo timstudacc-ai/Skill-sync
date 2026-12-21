@@ -21,16 +21,47 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="ID of the Google Doc or spreadsheet",
     )
     parser.add_argument("--range", help="optional Sheets range, such as 'Sheet1!A1:C9'")
+    parser.add_argument(
+        "--include-comments",
+        action="store_true",
+        help=(
+            "include Google Docs comments in the Markdown output "
+            "(docs only; read-only)"
+        ),
+    )
+    parser.add_argument(
+        "--include-suggestions",
+        action="store_true",
+        help=(
+            "include Google Docs suggestions in the Markdown output "
+            "(docs only; read-only)"
+        ),
+    )
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("-o", "--output", "--output-file", dest="output")
     args = parser.parse_args(argv)
 
     if args.document_type == "docs" and args.range is not None:
         parser.error("--range is only valid when --document-type is sheets")
+    if args.document_type == "sheets" and (
+        args.include_comments or args.include_suggestions
+    ):
+        parser.error(
+            "--include-comments and --include-suggestions are only valid when "
+            "--document-type is docs"
+        )
 
     try:
         if args.document_type == "docs":
-            markdown = read_document(args.resource_id, timeout=args.timeout)
+            if args.include_comments or args.include_suggestions:
+                markdown = read_document(
+                    args.resource_id,
+                    include_comments=args.include_comments,
+                    include_suggestions=args.include_suggestions,
+                    timeout=args.timeout,
+                )
+            else:
+                markdown = read_document(args.resource_id, timeout=args.timeout)
         else:
             markdown = read_spreadsheet(
                 args.resource_id, range_name=args.range, timeout=args.timeout

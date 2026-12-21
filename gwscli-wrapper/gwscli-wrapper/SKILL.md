@@ -22,12 +22,14 @@ The editable install exposes the `gwscli-wrapper` (read) and `gwscli-wrapper-wri
 
 ## Input contract
 
-Use the Python API `read_document(document_id)` or `read_spreadsheet(spreadsheet_id, range_name=None)`. The CLI selects the parser using `--document-type`:
+Use the Python API `read_document(document_id, *, include_comments=False, include_suggestions=False)` or `read_spreadsheet(spreadsheet_id, range_name=None)`. `parse_document(payload, *, include_comments=False, include_suggestions=False)` accepts the same flags for local payloads. The CLI selects the parser using `--document-type`:
 
 ```text
-python -m gwscli_wrapper --document-type docs --document-id ID [--output FILE.md]
+python -m gwscli_wrapper --document-type docs --document-id ID [--include-comments] [--include-suggestions] [--output FILE.md]
 python -m gwscli_wrapper --document-type sheets --document-id ID [--range 'Tab!A1:Z99'] [--output FILE.md]
 ```
+
+`--include-comments` and `--include-suggestions` are Docs-only and read-only; passing either with `--document-type sheets` is rejected. Both are off by default, so output without either flag is unchanged.
 
 These commands assume the project venv is activated. `gwscli-wrapper ...` is the equivalent console script after installation. When working from another directory without activation, call the absolute path to the venv interpreter instead.
 
@@ -40,6 +42,30 @@ If the user provides only a title, ask for the corresponding ID or resolve it th
 Preserve Docs tab order, paragraph order, list indicators, and table row/cell order. Tabbed responses are read from `content.tabs[].documentTab.body.content[]`; legacy `content.body.content[]` responses are also accepted. Paragraph text comes only from ordered `textRun.content` values. Ignore font, color, alignment, and other visual style metadata. Section breaks are omitted; non-text or unsupported paragraph elements are shown as neutral placeholders. Markdown table conversion uses the first row as the table header and escapes pipes in cell text. The document title and multiple tab titles are included as Markdown headings.
 
 Do not fabricate headings from paragraph styles, values, or missing content.
+
+## Comments and suggestions output
+
+When either annotation flag is set, `read_document` and `parse_document` use `gwscli docs read_doc` with `--commentsIncluded` (the single gwscli flag fetches both arrays) and parse `content.comments`, `content.suggestions`, and per-tab `documentTab.commentAnchors`. `include_comments` and `include_suggestions` independently control which thread types are rendered; enabling one does not render the other.
+
+Annotations render as blockquote callouts immediately after the last rendered block overlapping their anchor, one callout per thread even when the anchor spans several paragraphs or ranges:
+
+```markdown
+> **Comment · User name · OPEN · 2026-12-19**
+>
+> bla bla
+>
+> Reply · User name · 2026-12-20: bla ba
+```
+
+- The type label is `Comment` or `Suggestion`; the status is `OPEN`, `RESOLVED`, `ACCEPTED`, or `REJECTED`. Dates use the first ten characters (`YYYY-MM-DD`) of `createTime` when present.
+- Authors come from `headPost.author`; anonymous authors render as `(anonymous)` and missing names as `(unknown author)`.
+- Comment text comes from `headPost.content`; suggestion text comes from `summaryText`. HTML fields (`contentHtml`, `summaryHtml`) are ignored rather than stripped.
+- Replies render in order; `deleted: true` replies are skipped; action-only replies render as `*resolved the thread*`, `*reopened the thread*`, `*accepted the suggestion*`, or `*rejected the suggestion*`.
+- Suggestion text in the body is left untouched and annotated only. The wrapper does not accept, reject, or rewrite suggested changes.
+- A quote line `*Anchored to: “…”*` is added when the annotation spans more than one rendered block, attaches to a table as a whole, sits in a non-body segment, or is unplaced. Quotes collapse whitespace and truncate at 120 characters.
+- Threads with no overlapping rendered block, including anchors in headers, footers, or footnotes (`segmentId` non-empty), missing anchor maps, legacy bodies without spans, and anchors inside table cells, go to `## Comments and suggestions outside the rendered text` at the end of the output.
+- A missing or non-list `content.comments` or `content.suggestions` array when its flag is enabled is a `GwscliError`, not an empty result. Missing or malformed anchors are placed in the appendix without guessing.
+- The reader remains read-only: it cannot reply to or resolve comments, nor accept or reject suggestions, and it never initiates authentication.
 
 ## Sheets output
 
@@ -229,7 +255,7 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 
 ## Safety and errors
 
-- The read path invokes only read-only Docs and Sheets commands. Do not add update, append, clear, create, share, trash, or other write operations to the reading workflow.
+- The read path invokes only read-only Docs and Sheets commands, including `docs read_doc --commentsIncluded` when annotations are requested. It does not reply to, create, or resolve comments or accept or reject suggestions. Do not add update, append, clear, create, share, trash, or other write operations to the reading workflow.
 - The write path performs a remote write only through `document.save()` and only after the user gives explicit confirmation immediately before the write. Treat any other remote write (link re-add, history-row insert) as equally gated and reviewed.
 - The wrapper must never initiate `gwscli auth login`. If authentication is missing or access is denied, stop and ask the user to authorize access in their own terminal.
 - Do not guess missing IDs or response fields. If the CLI is unavailable, the command fails, or the JSON shape is unexpected, return a clear error and do not present partial content as complete.
@@ -240,4 +266,4 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 
 ## Scope and related capabilities
 
-This skill covers plain-content reading and the general workflow for regenerating or updating a Google Doc body. Company-specific report structure, templates, and presentation rules are consumed from a separate skill (for Alnicko reports, `google-docs-report`), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells; it does not set fonts, and its current caption renderer applies italics that some consumers override. The read path ignores link styles, so links do not round-trip through the Markdown read.
+This skill covers plain-content reading, optional read-only comment and suggestion callouts, and the general workflow for regenerating or updating a Google Doc body. Comment writing, thread resolution, and suggestion acceptance are out of scope. Company-specific report structure, templates, and presentation rules are consumed from a separate skill (for Alnicko reports, `google-docs-report`), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells; it does not set fonts, and its current caption renderer applies italics that some consumers override. The read path ignores link styles, so links do not round-trip through the Markdown read.
