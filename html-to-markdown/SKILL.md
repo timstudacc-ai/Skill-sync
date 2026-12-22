@@ -139,6 +139,12 @@ conversion summary so partial output is not mistaken for complete output.
   crawling excluded it and rerun that page with its own category URL (or use an
   appropriate ancestor category URL) only when that broader scope is requested.
 
+## Site structure references
+
+- **Devsite sites:** `references/devsite.md` covers locale-query redirects,
+  shared Devsite navigation selectors, choosing URL-prefix roots instead of tab
+  labels, and splitting large reference areas into category runs.
+
 ## Limitations to state honestly
 
 - Static/server-rendered HTML only; JS-only navigation cannot be discovered.
