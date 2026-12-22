@@ -34,7 +34,14 @@ Upon receiving a task:
 
 ### Phase 2: Plan Generation (Artifact Output)
 Once the developer answers your questions (or approves your default assumptions):
-Create a Markdown plan document
+
+Write the plan as an artifact in the project's artifact store:
+1. Resolve the store root: use the project's existing `Artifacts/` if it has one, otherwise `.agents/artifacts/`.
+2. Write the plan as a plain Markdown file at `<store>/plans/YYYY-MM-DD-<slug>.md`, where `<slug>` is a short lowercase hyphenated name. Start with a `# <Plan title>` heading and include no frontmatter or metadata block.
+3. Append one line to `<store>/INDEX.md` immediately (create the file with `# Artifacts Index` first if it does not exist):
+   ```markdown
+   - [YYYY-MM-DD <Plan title>](plans/YYYY-MM-DD-<slug>.md) — One-line summary of the plan naming the objective, component, and files or modules touched.
+   ```
 
 Structure the execution plan in the artifact strictly by step using the following format:
 
@@ -43,13 +50,13 @@ Structure the execution plan in the artifact strictly by step using the followin
 * **Implementation Details:** Peripheral registers, HAL/LL wrappers, driver stacks, or APIs involved.
 * **Operational Constraints:** Rigid restrictions (e.g., no blocking delays in ISRs, zero dynamic memory allocation, stack boundaries, cache invalidation rules).
 
-After creating the artifact, output a brief summary in text pointing to the artifact and ask: `"Please review the execution plan in the artifact above. Click Proceed to approve or provide feedback for revisions."`
+After creating the artifact and its index entry, output a brief summary in text pointing to the artifact path and ask: `"Please review the execution plan in the artifact above. Click Proceed to approve or provide feedback for revisions."`
 **STOP.** Do NOT run any code, write project files, or execute implementation commands until explicit approval or 'Proceed' button click is received.
 
 ---
 
 ### Phase 3: Revision or Approval
-* If the developer requests changes or provides feedback: Update the plan accordingly with necessary modifications and re-submit for approval.
+* If the developer requests changes or provides feedback: Update the plan file in place and adjust its `INDEX.md` entry if the name, location, or summary changed. Re-submit for approval.
 * If the developer approves. Transition directly to **Phase 4**.
 
 ---

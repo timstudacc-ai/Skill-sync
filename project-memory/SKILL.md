@@ -1,7 +1,7 @@
 ---
 name: project-memory
 description: "Read and write Kilo's built-in project memory with the kilo_memory_recall and kilo_memory_save tools. Use whenever the user asks to remember, save, note, correct, update, or forget a durable project fact, decision, constraint, command, path, or convention; asks what was decided before, why something was chosen, how the environment is set up, or where a prior session stopped; wants to initialize/seed memory, check whether memory is stale, or export memory as context for another AI agent. It also covers the artifact evidence layer: record a bug report, save or revise an implementation plan, capture library documentation, or find an earlier artifact. Trigger even on casual phrasing like 'remember that we use bun', 'what did we decide about the API', 'don't forget the build flag', or 'is your memory up to date'. This is Kilo's native per-project memory — NOT the deprecated memory-bank rule files and NOT AGENTS.md."
-compatibility: "Requires Kilo with project memory enabled for the current project and the kilo_memory_recall / kilo_memory_save tools available. Enabling memory is a user action (/memory on or Settings -> Context); the agent tools cannot enable it. Optional fallback: kilo_local_recall for full session transcripts. The artifact-layer scripts additionally require python3 with PyYAML."
+compatibility: "Requires Kilo with project memory enabled for the current project and the kilo_memory_recall / kilo_memory_save tools available. Enabling memory is a user action (/memory on or Settings -> Context); the agent tools cannot enable it. Optional fallback: kilo_local_recall for full session transcripts. The artifact layer is plain Markdown with no extra tooling."
 ---
 
 # Project Memory
@@ -47,7 +47,7 @@ stays true and how it is consumed:
 | --- | --- | --- | --- |
 | 1 — Kilo project memory (active / short-term) | Active context, short-term facts, one-line decisions, constraints, commands/paths, corrections, session logging (`index.kmem`, `sessions/`) | Kilo-managed store outside the repo, git-ignored | Injected index + `kilo_memory_recall`; record text clipped at ~240 chars |
 | 2 — Long-term memory | Durable narrative: scope, architecture, design patterns, tech stack | `.agents/memory-bank/projectbrief.md`, `techContext.md`, `systemPatterns.md` + root `AGENTS.md` — in the repo, versioned | File tools, read in full, no clipping |
-| 3 — Artifacts (evidence / work products) | Bug reports, implementation plans, captured documentation, notes: evidence, not project truth | `.agents/artifacts/` (or the project's `Artifacts/`) — in the repo, versioned | On demand via `references/artifact-layer.md` and the list script |
+| 3 — Artifacts (evidence / work products) | Bug reports, implementation plans, captured documentation, notes: evidence, not project truth | `.agents/artifacts/` (or the project's `Artifacts/`) — in the repo, versioned | On demand: resolve through `INDEX.md` per `references/artifact-layer.md` |
 
 Why the split: memory clips record text at ~240 characters in both the index and recall, so
 narrative squeezed into a record loses its structure — future sessions see a truncated line and
@@ -55,8 +55,8 @@ the knowledge is effectively lost. Repo files are read in full, travel with clon
 history; memory is cheap to inject and auto-captured. Each layer does what the other cannot.
 
 The artifact layer is different again: it is large, episodic, and only sometimes relevant, so it
-stays on disk and is queried by filename and keywords instead of being injected or read at session
-start. It is independent storage: no pointer records, no shared keys with Kilo memory.
+stays on disk and is discovered through its `INDEX.md` entry instead of being injected or read at
+session start. It is independent storage: no pointer records, no shared keys with Kilo memory.
 
 ### Layer 2 files — a reduced Cline memory bank
 
@@ -79,15 +79,13 @@ narrative belongs in the bank files it points to. Kilo loads `AGENTS.md` at sess
 ### Layer 3 — Artifacts
 
 Intermediate work products (bug reports, implementation plans, captured documentation, notes) live
-as Markdown files in `.agents/artifacts/` (or the project's `Artifacts/`), one file per artifact,
-named and dated by convention and carrying a two-key YAML header. They are evidence, not project
-truth: read one when a task needs it, not at session start. Writing, revising, and searching them is
-scripted, and `INDEX.md` is generated.
+as plain Markdown files in `.agents/artifacts/` (or the project's `Artifacts/`), one file per
+artifact, with a simple dated filename. Every artifact is appended to `INDEX.md` in the store
+root, which is the single discovery entry point. They are evidence, not project truth: read one
+when a task needs it, not at session start.
 
-> **Artifacts: writing, revising, or looking for an artifact (bug report, implementation plan,
-> captured documentation, note) — read `references/artifact-layer.md` first.**
-
-> **Artifacts: deleting or pruning old artifacts — read `references/artifact-cleanup.md` first.**
+> **Artifacts: writing, revising, finding, or deleting an artifact (bug report, implementation
+> plan, captured documentation, note) — read `references/artifact-layer.md` first.**
 
 ### Routing
 
@@ -101,7 +99,8 @@ scripted, and `INDEX.md` is generated.
   faithfully hold.
 - "Where did we stop" continuity → session digests (automatic, Layer 1).
 - Intermediate work product (bug report, implementation plan, doc snapshot, note) → artifact layer
-  via the save script (`references/artifact-layer.md`); never into Layer 1/2 as narrative.
+  via a plain Markdown file plus its `INDEX.md` entry (`references/artifact-layer.md`); never into
+  Layer 1/2 as narrative.
 
 ### Layer 2 write discipline
 
@@ -368,6 +367,6 @@ The knowledge files (`project.md`, `environment.md`, `corrections.md`, and `sess
 are human-readable and can be attached to another AI agent as context with no conversion.
 See `references/storage-format.md` for the exact on-disk layout, record grammar, and digest format.
 
-Artifacts are also plain Markdown, but they carry a two-key YAML header (`type`, `keywords`) instead
-of the `- key :: text` convention, and their date and name come from the filename. The whole store
-can likewise be attached to another agent as context.
+Artifacts are also plain Markdown; each is registered by one line in `INDEX.md` that records its
+name, relative location, and a one-line summary. The whole store can likewise be attached to
+another agent as context.
