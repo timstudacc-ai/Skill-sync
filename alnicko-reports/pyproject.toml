@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alnicko-reports"
+version = "0.1.0"
+description = "Template lookup and house formatting presets for Alnicko Google Docs reports"
+requires-python = ">=3.10"
+dependencies = ["gwscli-wrapper"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["alnicko_reports*"]
+
+[tool.setuptools.package-data]
+alnicko_reports = [
+    "references/*.json",
+    "references/structures/*.md",
+]
