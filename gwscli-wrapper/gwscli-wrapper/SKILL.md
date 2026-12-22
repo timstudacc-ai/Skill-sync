@@ -105,17 +105,16 @@ def build(document):
     builder.add_paragraph("Body text here.")
     builder.add_bullet_list(["Item 1", "Item 2"])
     builder.add_numbered_list(["Step 1", "Step 2"])
-    builder.add_hyperlink("Hubstaff task", "https://hubstaff.example/tasks/1")
+    builder.add_hyperlink("Example reference", "https://example.test/ref")
     builder.add_linked_paragraph(
-        ["See the ", {"text": "deployment guide", "url": "https://example/guide"}, "."]
+        ["See the ", {"text": "deployment guide", "url": "https://example.test/guide"}, "."]
     )
     builder.add_link_list(
-        [["Ref 1 - ", ("Hubstaff task", "https://hubstaff.example/tasks/1")]],
+        [["Ref 1 - ", ("Example reference", "https://example.test/ref")]],
         ordered=True,
     )
     builder.add_table_caption("Table 1.", "Description")
     builder.add_table(headers=["Col A", "Col B"], rows=[["val1", "val2"]])
-    builder.add_glossary_table([["API", "Application Programming Interface"]])
     builder.add_figure_caption("Figure 1.", "Description")
     builder.add_page_break()
 
@@ -166,9 +165,14 @@ builder.add_table(
         ),
     ),
 )
-builder.add_glossary_table(
-    [["API", "Application Programming Interface"]],
-    style=TableStyle(body_text_style=TextStyle(font_size=10)),
+builder.add_table(
+    [],
+    [["Term", "Definition"]],
+    header_rows=0,
+    style=TableStyle(
+        body_text_style=TextStyle(font_size=10),
+        body_cell_style=TableCellStyle(border=BorderStyle(width=0.0)),
+    ),
     first_column_text_style=TextStyle(bold=True),
     column_widths=[120, 331.28],
 )
@@ -176,10 +180,30 @@ builder.add_glossary_table(
 
 - Sizes are raw numbers in points (`14`, `16`); colors are RGB float triples `(red, green, blue)` in `0..1`. Value objects validate their inputs and stay free of Docs JSON.
 - The rendering layer converts style objects into `updateTextStyle`, `updateParagraphStyle`, table cell/row/column, and list requests. Overrides are direct per-block requests; the writer does not touch `namedStyles` or `documentStyle`.
-- Defaults are unchanged. Caption labels remain bold+italic and descriptions italic unless a `CaptionStyle` explicitly sets `False`; table headers remain bold with the default gray fill and 0.5 pt borders; table header rows remain pinned; lists use their existing presets; data tables keep equal-width defaults; glossary tables keep zero-width borders, bold first column, and no width requests unless `column_widths` is supplied.
+- Defaults are unchanged. Caption labels remain bold+italic and descriptions italic unless a `CaptionStyle` explicitly sets `False`; table headers remain bold with the default gray fill and 0.5 pt borders; table header rows remain pinned; lists use their existing presets; data tables keep equal-width defaults.
+- `header_rows` is `1` by default. Passing `header_rows=0` with empty `headers` and non-empty `rows` creates a headerless table whose rows are all body rows: no header fill, no header bold, no pinned row, and body styles apply to every cell. `first_column_text_style` merges onto first-column text runs, so company glossary profiles can request bold terms without a company-specific block type in the generic package.
 - Font family and weight are independent: passing `font_family` alone emits `weightedFontFamily: {"fontFamily": ...}` without synthesizing weight `400`. Pass `font_weight` explicitly (100–900 in steps of 100) when a weight is needed. `bold` and `font_weight` are emitted verbatim if both are supplied.
-- Limits: no arbitrary per-run styled spans; data tables support header-row and body-cell styles only (no generic first-column data-table style); `TableCellStyle.background_color=None` leaves the default header fill in place, so callers can replace the fill color but cannot express "no fill"; inline-image borders and margins are not exposed by the Docs batchUpdate API; glossary tables remain a configurable compatibility helper whose company-specific profile belongs to the consuming skill.
+- Limits: no arbitrary per-run styled spans; tables support header-row and body-cell styles plus `first_column_text_style`; `TableCellStyle.background_color=None` leaves the default header fill in place, so callers can replace the fill color but cannot express "no fill"; inline-image borders and margins are not exposed by the Docs batchUpdate API. Company-specific presentation profiles (for example glossary rules, caption defaults, and heading policies) belong to the consuming skill.
 - See `references/gwscli-json-payload.md` for observed Docs JSON shapes and `references/gwscli-formatting-plan.md` for the design and compatibility rules.
+
+### Copying a Drive document
+
+`gwscli_wrapper.drive_ops` exposes a company-neutral copy service:
+
+```python
+from gwscli_wrapper.drive_ops import DocumentCopier
+
+
+copier = DocumentCopier(timeout=30)
+copied = copier.copy_file(
+    "TEMPLATE_FILE_ID",
+    "New document title",
+    parent_id="DESTINATION_FOLDER_ID",
+)
+print(copied.document_id, copied.view_url)
+```
+
+`DocumentCopier` construction performs no remote call. `copy_file()` invokes `gwscli drive copy_file` with explicit `--fileId`, `--title`, and optional `--parentId`, parses the flat JSON response, and returns an immutable `CopiedDocument(document_id, title, view_url, parent_id)`. It never reads a company template map and never starts authentication; authentication failures include instructions to authorize manually in the user's terminal. Consuming skills own template names, IDs, and builder selection.
 
 ### Hyperlinks
 
@@ -319,4 +343,4 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 
 ## Scope and related capabilities
 
-This skill covers plain-content reading, optional read-only comment and suggestion callouts, and the general workflow for regenerating or updating a Google Doc body. Comment writing, thread resolution, and suggestion acceptance are out of scope. Company-specific report structure, templates, and presentation rules are consumed from a separate skill (for Alnicko reports, `google-docs-report`), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells. It can apply optional block-level fonts, sizes, colors, paragraph spacing and indentation, list presets, and table/glossary formatting through `gwscli_wrapper.styles`; defaults stay unchanged, and explicit `TextStyle(italic=False)` or caption styles can override the default caption italics. The read path ignores link styles, so links do not round-trip through the Markdown read.
+This skill covers plain-content reading, optional read-only comment and suggestion callouts, generic Drive document copying, and the general workflow for regenerating or updating a Google Doc body. Comment writing, thread resolution, and suggestion acceptance are out of scope. Company-specific report structure, templates, presentation profiles, and builder selection are consumed from a separate skill (for Alnicko reports, `google-docs-report` and the `alnicko_reports` package), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`) and `gwscli_wrapper.drive_ops` (`DocumentCopier`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells. It can apply optional block-level fonts, sizes, colors, paragraph spacing and indentation, list presets, and table formatting through `gwscli_wrapper.styles`, including headerless tables and first-column text styles; defaults stay unchanged, and explicit `TextStyle(italic=False)` or caption styles can override the default caption italics. The read path ignores link styles, so links do not round-trip through the Markdown read.
