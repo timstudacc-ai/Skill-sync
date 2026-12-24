@@ -82,11 +82,11 @@ class HouseStyleDefaultsTests(unittest.TestCase):
         self.assertIsInstance(table_style, TableStyle)
         self.assertEqual(
             table_style.header_text_style,
-            TextStyle(font_size=10.0, bold=True),
+            TextStyle(font_size=11.0, bold=True),
         )
         self.assertEqual(
             table_style.body_text_style,
-            TextStyle(font_size=10.0),
+            TextStyle(font_size=11.0),
         )
         cell_paragraph = ParagraphStyle(
             alignment="START",
@@ -120,7 +120,7 @@ class HouseStyleDefaultsTests(unittest.TestCase):
         table_style = style.glossary_table_style
         self.assertEqual(
             table_style.body_text_style,
-            TextStyle(font_size=10.0),
+            TextStyle(font_size=11.0),
         )
         self.assertEqual(
             table_style.body_paragraph_style,
@@ -144,7 +144,7 @@ class HouseStyleDefaultsTests(unittest.TestCase):
         )
         self.assertEqual(
             style.glossary_first_column_text_style,
-            TextStyle(font_size=10.0, bold=True),
+            TextStyle(font_size=11.0, bold=True),
         )
 
     def test_list_profiles(self):

@@ -162,7 +162,7 @@ class ReportWriterBlockTests(unittest.TestCase):
         self.assertEqual(block["style"], style.glossary_table_style)
         self.assertEqual(
             block["first_column_text_style"],
-            TextStyle(font_size=10.0, bold=True),
+            TextStyle(font_size=11.0, bold=True),
         )
 
     def test_glossary_table_validation(self):

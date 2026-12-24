@@ -43,7 +43,7 @@ class HouseStyle:
     body_font_size: float = 11.0
     heading_font_sizes: tuple[float | None, ...] = DEFAULT_HEADING_FONT_SIZES
     caption_font_size: float = 11.0
-    table_font_size: float = 10.0
+    table_font_size: float = 11.0
 
     def __post_init__(self) -> None:
         if self.font_family is not None and (

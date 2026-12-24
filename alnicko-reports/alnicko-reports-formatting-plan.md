@@ -119,7 +119,7 @@ Deferred non-report families: backlog (2), blank forms (2), blank templates (3),
     - **Glossary tables:** headerless (`header_rows=0`), borderless, bold first column, left-aligned, zero-indent cells, no caption.
     - **Lists:** native Docs list objects with configured body text size; bulleted for enumerations, numbered for sequences.
     - **Font sizes:** explicit values for body, headings, captions, and table text, editable in `HouseStyle`. Keep font family inherited from the template's named styles by default so the template remains the single source for typography; allow an explicit font-family override only if requested.
-  - Recommended starting values from the local AL/CD template assets: body 11 pt, Heading 1 16 pt, Heading 2 14 pt, Heading 3 12 pt, Heading 4–6 inherit normal size, captions 11 pt, tables 10 pt. Confirm these before hard-coding.
+  - Recommended starting values from the local AL/CD template assets: body 11 pt, Heading 1 16 pt, Heading 2 14 pt, Heading 3 12 pt, Heading 4–6 inherit normal size, captions 11 pt, tables 11 pt. Confirm these before hard-coding.
 * **Operational Constraints:** `HouseStyle` contains no section list, heading text, report type, or order rules. Do not modify template named styles, title-page styles, or front matter. All values remain immutable.
 
 #### Step 4: Implement `AlnickoReportWriter` as the formatting facade
@@ -204,7 +204,7 @@ Deferred non-report families: backlog (2), blank forms (2), blank templates (3),
 
 | Topic | Recommended default | Reason |
 | --- | --- | --- |
-| Font sizes and font family | Use explicit sizes from `HouseStyle`: body 11 pt, Heading 1 16 pt, Heading 2 14 pt, Heading 3 12 pt, captions 11 pt, table text 10 pt; leave font family inherited from the template (Arial in the local template assets) | Matches the local AL/CD template assets while keeping the template's named font as the single font source. Confirm exact sizes before implementation if a different handbook value applies. |
+| Font sizes and font family | Use explicit sizes from `HouseStyle`: body 11 pt, Heading 1 16 pt, Heading 2 14 pt, Heading 3 12 pt, captions 11 pt, table text 11 pt; leave font family inherited from the template (Arial in the local template assets) | Matches the local AL/CD template assets while keeping the template's named font as the single font source. Confirm exact sizes before implementation if a different handbook value applies. |
 | Reference coverage scope | Cover all 55 report-like templates with 10 category files; defer the 23 non-report templates | The wrapper is for reports; adding workbook/meeting-note/blank-form references later is low-cost and does not require code changes. |
 | Reference granularity | One file per report category, with a variant table naming exact templates and exact heading sequences; `index.md` maps every template | Keeps the folder navigable while still giving the agent the exact sequence for each template variant. |
 | Caption numbering | Caller supplies `Table N.` and `Figure N.` labels explicitly; writer remains stateless | Avoids mutable counters and stale numbering when content is inserted or reorganized. If automatic sequential labels are wanted, add a stateless helper instead of builder state. |

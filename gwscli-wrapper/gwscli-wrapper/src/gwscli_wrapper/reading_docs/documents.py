@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ..annotations import (
+from .annotations import (
     collect_comment_anchors,
     collect_suggestion_ranges,
     parse_comment_threads,

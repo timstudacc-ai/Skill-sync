@@ -1,7 +1,6 @@
 pyproject.toml
 src/gwscli_wrapper/__init__.py
 src/gwscli_wrapper/__main__.py
-src/gwscli_wrapper/annotations.py
 src/gwscli_wrapper/cli_runner.py
 src/gwscli_wrapper/styles.py
 src/gwscli_wrapper/writer_common.py
@@ -24,6 +23,7 @@ src/gwscli_wrapper/building_docs/writer_builder.py
 src/gwscli_wrapper/drive_ops/__init__.py
 src/gwscli_wrapper/drive_ops/document_copier.py
 src/gwscli_wrapper/reading_docs/__init__.py
+src/gwscli_wrapper/reading_docs/annotations.py
 src/gwscli_wrapper/reading_docs/common.py
 src/gwscli_wrapper/reading_docs/documents.py
 src/gwscli_wrapper/reading_docs/sheets.py

@@ -10,7 +10,45 @@ description: Build Alnicko corporate reports in Google Docs from an exact compan
 1. Copy an exact Alnicko Google Docs template so the title page and front matter are preserved.
 2. Apply Alnicko house formatting to blocks that the agent composes from a template-derived structure reference.
 
-It deliberately does **not** enforce section presence, section order, heading numbering, heading text, or report type. The agent owns the document outline by following the matching structure reference.
+It deliberately does **not** enforce section presence, section order, heading numbering, heading text, or report type. The report structure is derived from the copied template, and the agent owns the document outline by following the matching structure reference.
+
+## Environment setup
+
+`alnicko_reports` imports `gwscli_wrapper` when its modules load, so both
+packages must be importable from the same Python interpreter. The reliable setup
+is one shared virtual environment with both local projects installed in
+editable mode:
+
+```bash
+GWS_WRAPPER_DIR=/path/to/gwscli-wrapper   # directory with gwscli-wrapper's SKILL.md and pyproject.toml
+ALNICKO_DIR=/path/to/alnicko-reports      # directory with alnicko-reports' SKILL.md and pyproject.toml
+
+python3 -m venv .venv
+.venv/bin/python -m pip install -e "$GWS_WRAPPER_DIR"
+.venv/bin/python -m pip install -e "$ALNICKO_DIR"
+```
+
+Install `gwscli-wrapper` first. `alnicko-reports` declares it as a dependency,
+but the package ships with these skills rather than from a package index; once
+the wrapper is already installed in the venv, installing the Alnicko package
+satisfies that dependency locally instead of trying to download it. Editable
+installs point both packages at their live `src/` directories, so later source
+changes take effect without reinstalling. Run report scripts with the venv
+interpreter (`.venv/bin/python ...`) or activate `.venv` first; never rely on a
+global `python`. `gwscli` itself must already be on `PATH`.
+
+Confirm both imports resolve to the skill sources before running a report:
+
+```bash
+.venv/bin/python -c "import gwscli_wrapper, alnicko_reports; print(gwscli_wrapper.__file__); print(alnicko_reports.__file__)"
+```
+
+Each printed path should be inside the matching skill's `src/` directory. If
+`gwscli_wrapper` resolves under `site-packages/`, a copied wheel is installed
+instead of the editable project; replace it by running the wrapper `pip
+install -e` command again in that venv. Avoid `PYTHONPATH` and manual package
+copies: they must be repeated per process, do not install dependencies such as
+Pillow, and go stale whenever the skill source changes.
 
 ## Quick start
 
@@ -63,7 +101,7 @@ Use the exact heading text and levels from that file. Write any numbering into t
 
 ### 4. Compose and format the body
 
-Open the copied document with `AlnickoReportWriter.open(copied.document_id)`. Every block method applies `HouseStyle` formatting automatically. Call blocks in the order required by the structure reference; the writer accepts any order and any heading level 1–6.
+Open the copied document with `AlnickoReportWriter.open(copied.document_id)`. Every block method applies `HouseStyle` formatting automatically. Call blocks in the order required by the structure reference; the writer accepts any order and any heading level 1–6. Apply the report content and language rules below to the block text.
 
 | Method | What it adds / does | Important rules |
 | --- | --- | --- |
@@ -75,7 +113,7 @@ Open the copied document with `AlnickoReportWriter.open(copied.document_id)`. Ev
 | `figure(path, *, caption_label, caption_description, name=None, alt="", max_width_pt=None)` | Centered image followed by a centered figure caption | **Remote write:** uploads the image to Drive at call time; caption is validated before upload; `Figure N.` labels are caller-supplied |
 | `bullet_list(items)` | Native bulleted Docs list | Real list object with configured body size; never type bullet prefixes |
 | `numbered_list(items)` | Native numbered Docs list | Real list object with configured body size; never type numeric prefixes |
-| `link_list(items, *, ordered=False)` | Native list whose items carry hyperlinks | `ordered=True` uses numbered preset; otherwise bulleted |
+| `link_list(items, *, ordered=False)` | Native list whose items carry hyperlinks | `ordered=True` uses numbered preset (mandatory for References); each item is a list of runs (plain strings and `{text, url}` mappings); use the References run pattern below for the References section |
 | `page_break()` | Page break block | Network-free |
 | `save()` | Regenerates the body from the first Heading 1 onward | **Remote write:** only call after confirmation; preserves title page/front matter |
 | `verify()` | Generic read-back verification | Returns `DocumentSession.verify()` checks; does not check section completeness, order, or numbering |
@@ -107,6 +145,53 @@ writer.figure(
 ### 5. Save and verify
 
 After the user confirms the body, call `writer.save()`. Only `save()` regenerates the document body; `figure()` is the only other method with a remote side effect during authoring. Then call `writer.verify()` and review the returned checks. For generic document mechanics beyond this facade, use `gwscli-wrapper` directly.
+
+## Report content and language rules
+
+The report structure is derived from the copied template and its structure reference. Do not add sections that the referenced template does not contain. When the selected structure contains a section named below, its content must satisfy these rules:
+
+- **Contents** — generated automatically from headings; never typed by hand.
+- **Introduction** — 2 to 3 sentences: what the document is, for whom, and what problem it solves.
+- **Purpose** — the clear goal of the document.
+- **References** — a native numbered list built with `writer.link_list(items, ordered=True)` under the References heading. Never use `numbered_list` for links (it accepts only plain text), never `link_list` with `ordered=False` or `linked_paragraph` for reference entries, and never print raw URLs. Every item is a run list of exactly two parts: a plain string `"<short description> - "` (not linked) followed by `{"text": "<short label>", "url": "<url>"}` (the short label is the inline hyperlink):
+
+  ```python
+  writer.heading("3. References", level=1)
+  writer.link_list(
+      [
+          [
+              "Official C++ SDK for Unitree SDK2 robots (DDS publish/subscribe, RPC, and control examples) - ",
+              {"text": "Unitree Robotics SDK, C++", "url": "https://github.com/unitreerobotics/unitree_sdk2"},
+          ],
+      ],
+      ordered=True,
+  )
+  ```
+
+- **Report results** — methodology, results, analysis, and visualization. Prefer prose over tables for descriptive content; use tables only for genuinely tabular data.
+- **6.1. Verification conclusions** — the verification-specific conclusion subsection.
+
+### Document language
+
+- The user always specifies the language to use for the report body. Write the body in that language and do not assume a default.
+- Established English technical terms (`Wi-Fi`, `MQTT`, `RTOS`, `QoS`, `EEPROM`, `CPU`, `PCB`) stay in canonical form, never translated or transliterated, even inside text in another language.
+- When the user, an existing template, or the document being continued requires another language, apply every non-language-specific rule of this skill unchanged. Changing language does not relax structure, content, or formatting rules.
+
+## Updating an existing report
+
+When the user supplies an existing Alnicko document ID for an update, use this skill for the report update. For the update mechanics — discrepancy report, interview gate, draft review gate, link restoration, table-row insertion, diagram handling, change summary, and update sequence — follow the `gwscli-wrapper` skill.
+
+Regenerate everything from `Introduction` onward in full; do not patch individual sections. Keep the title page and front matter before the Introduction unchanged.
+
+If the `gwscli-wrapper` skill is not available, halt and ask the user for help before proceeding.
+
+## Reviewer checklist
+
+Proofread before delivery and verify each item; these are the exact points Alnicko reviewers flagged:
+
+1. Trailing dot on every heading level (`5.`, `5.1.`, `5.1.2.`)
+2. Glossary coverage is complete in both directions
+3. References use `writer.link_list(..., ordered=True)` with `"<description> - "` as plain text and only the short label as an inline hyperlink; no raw URLs; unknown targets use the `Short label - [link]` placeholder
 
 ## Interface reference
 
@@ -144,7 +229,7 @@ TemplateInserter(
 | `body_font_size` | `11.0` pt |
 | `heading_font_sizes` | `(16.0, 14.0, 12.0, None, None, None)` for Heading 1–6; `None` inherits normal size |
 | `caption_font_size` | `11.0` pt |
-| `table_font_size` | `10.0` pt |
+| `table_font_size` | `11.0` pt |
 
 Derived profiles exposed as properties/methods:
 

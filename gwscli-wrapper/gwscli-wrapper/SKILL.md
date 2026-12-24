@@ -20,6 +20,8 @@ python -m pip install -e .
 
 The editable install exposes the `gwscli-wrapper` (read) and `gwscli-wrapper-writer` (write) commands inside the venv. Without activation, use the venv binaries directly: `.venv/bin/python -m gwscli_wrapper ...` or `.venv/bin/gwscli-wrapper ...`. `gwscli` itself must already be on `PATH`; the wrapper shells out to it. Python 3.10 or newer is required.
 
+When a consuming skill such as `alnicko-reports` imports the wrapper, install both local projects in editable mode into the same virtual environment: install `gwscli-wrapper` first, then the consuming project. The consumer imports `gwscli_wrapper` at module load, so a copied wheel or a separate venv goes stale as soon as the wrapper source changes; see the consuming skill for the exact setup commands.
+
 ## Input contract
 
 Use the Python API `read_document(document_id, *, include_comments=False, include_suggestions=False)` or `read_spreadsheet(spreadsheet_id, range_name=None)`. `parse_document(payload, *, include_comments=False, include_suggestions=False)` accepts the same flags for local payloads. The CLI selects the parser using `--document-type`:
@@ -344,3 +346,7 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 ## Scope and related capabilities
 
 This skill covers plain-content reading, optional read-only comment and suggestion callouts, generic Drive document copying, and the general workflow for regenerating or updating a Google Doc body. Comment writing, thread resolution, and suggestion acceptance are out of scope. Company-specific report structure, templates, presentation profiles, and builder selection are consumed from a separate skill (for Alnicko reports, `google-docs-report` and the `alnicko_reports` package), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`) and `gwscli_wrapper.drive_ops` (`DocumentCopier`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells. It can apply optional block-level fonts, sizes, colors, paragraph spacing and indentation, list presets, and table formatting through `gwscli_wrapper.styles`, including headerless tables and first-column text styles; defaults stay unchanged, and explicit `TextStyle(italic=False)` or caption styles can override the default caption italics. The read path ignores link styles, so links do not round-trip through the Markdown read.
+
+## Extending the wrapper
+
+When adding a read or write capability, first read a real document containing the target block (for example a document with comments or a code block) and record its JSON shape. `references/adding-new-functionality.md` covers the full workflow: documenting the payload in `references/gwscli-json-payload.md`, adding a reader under `reading_docs/` or a builder and renderer under `building_docs/` and `rendering_docs/`, adding offline tests, and updating this file.

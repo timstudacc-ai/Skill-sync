@@ -22,11 +22,12 @@ export function summarize(pages, totalFetchAttempts) {
   };
 }
 
-export async function crawlCategory({ root, fetchPage, log, runId, maxPages, extractOptions = {} }) {
+export async function crawlCategory({ root, fetchPage, log, runId, maxPages, extractOptions = {}, pageEntries = null }) {
   const visited = new Map();
   const pages = [];
   let totalFetchAttempts = 0;
   let attemptedCount = 0;
+  const explicitMode = Array.isArray(pageEntries);
 
   const record = (entry) => {
     pages.push(entry);
@@ -50,7 +51,51 @@ export async function crawlCategory({ root, fetchPage, log, runId, maxPages, ext
     return entry;
   };
 
-  const stack = [{ url: root, depth: 0, label: null, isRoot: true }];
+  let stack;
+  if (explicitMode) {
+    if (pageEntries.length === 0) {
+      throw new CategoryDiscoveryError('pageEntries must contain at least the category root URL', {
+        code: 'invalid_page_entries',
+        url: root.href,
+        stage: 'input',
+        summary: summarize(pages, totalFetchAttempts),
+      });
+    }
+    const normalized = pageEntries.map((entry) => {
+      const rawUrl = typeof entry === 'string' ? entry : entry?.url;
+      const url = rawUrl instanceof URL ? parseHttpUrl(rawUrl.href) : parseHttpUrl(String(rawUrl ?? ''), root.href);
+      if (!url) {
+        throw new CategoryDiscoveryError(`Invalid page entry URL: ${rawUrl}`, {
+          code: 'invalid_page_entries',
+          url: root.href,
+          stage: 'input',
+          summary: summarize(pages, totalFetchAttempts),
+        });
+      }
+      const title = typeof entry === 'object' && entry !== null && typeof entry.title === 'string'
+        ? entry.title.replace(/\s+/g, ' ').trim()
+        : null;
+      return {
+        url,
+        depth: Number.isInteger(entry?.depth) && entry.depth >= 0 ? entry.depth : 0,
+        label: (typeof entry === 'object' && entry !== null && (entry.label || entry.title)) || title || null,
+        titleHint: title,
+        isRoot: false,
+      };
+    });
+    if (normalized[0].url.href !== root.href) {
+      throw new CategoryDiscoveryError('The first pageEntries item must be the category root URL', {
+        code: 'invalid_page_entries',
+        url: root.href,
+        stage: 'input',
+        summary: summarize(pages, totalFetchAttempts),
+      });
+    }
+    normalized[0].isRoot = true;
+    stack = [...normalized].reverse();
+  } else {
+    stack = [{ url: root, depth: 0, label: null, titleHint: null, isRoot: true }];
+  }
 
   while (stack.length > 0) {
     const node = stack.pop();
@@ -101,7 +146,7 @@ export async function crawlCategory({ root, fetchPage, log, runId, maxPages, ext
 
     const finalUrl = parseHttpUrl(result.finalUrl, node.url.href) ?? node.url;
 
-    if (!node.isRoot && (finalUrl.origin !== root.origin || !isInScope(finalUrl, root))) {
+    if (!node.isRoot && (finalUrl.origin !== root.origin || (!explicitMode && !isInScope(finalUrl, root)))) {
       record({
         url: node.url.href,
         finalUrl: finalUrl.href,
@@ -204,12 +249,13 @@ export async function crawlCategory({ root, fetchPage, log, runId, maxPages, ext
       outcome: extraction.ok ? 'extracted' : 'failed',
       stage: extraction.ok ? null : 'extract',
       code: extraction.ok ? null : extraction.code,
-      title: extraction.title ?? null,
+      title: node.titleHint || extraction.title || null,
       htmlTitle: documentTitle(doc),
       markdown: extraction.ok ? extraction.markdown : null,
       format: extraction.format,
     });
 
+    if (explicitMode) continue;
     const links = extractLinks(doc, finalUrl);
     for (const link of [...links].reverse()) {
       if (!isInScope(link.url, root)) continue;

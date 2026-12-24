@@ -22,6 +22,7 @@ export async function convertDocumentationCategory(categoryUrl, options = {}) {
     sleep = defaultSleep,
     defuddle,
     debug = false,
+    pageEntries = null,
   } = options;
 
   const root = parseHttpUrl(String(categoryUrl));
@@ -62,6 +63,7 @@ export async function convertDocumentationCategory(categoryUrl, options = {}) {
       runId,
       maxPages,
       extractOptions: { defuddleFn: defuddle, debug },
+      pageEntries,
     });
     const summary = summarize(crawl.pages, crawl.totalFetchAttempts);
     const markdown = mergeCategory({ pages: crawl.pages, logFile: logPath, summary });
