@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .reading_docs.common import GwscliError
+from common import GwscliError
 
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}")
 _ACTION_TEXTS = {
@@ -104,7 +104,9 @@ def parse_comment_threads(
         threads.append(
             CommentThread(
                 comment_id=_string(item.get("commentId")),
-                anchor_id=anchor_id if isinstance(anchor_id, str) and anchor_id else None,
+                anchor_id=anchor_id
+                if isinstance(anchor_id, str) and anchor_id
+                else None,
                 author=_author_name(head_post.get("author")),
                 content=_string(head_post.get("content")),
                 status=_string(item.get("status")),
@@ -201,9 +203,7 @@ def collect_suggestion_ranges(
         body = document_tab.get("body")
         elements = body.get("content") if isinstance(body, Mapping) else None
         if isinstance(elements, list):
-            _walk_suggestion_ids(
-                elements, suggestion_ids, None, None, tab_id, found
-            )
+            _walk_suggestion_ids(elements, suggestion_ids, None, None, tab_id, found)
         for key, value in document_tab.items():
             if not isinstance(key, str) or not key.startswith("suggested"):
                 continue
@@ -237,9 +237,7 @@ def place_annotations(
     placements: list[Placement] = []
     for thread in comment_threads:
         ranges = (
-            tuple(comment_anchors.get(thread.anchor_id, ()))
-            if thread.anchor_id
-            else ()
+            tuple(comment_anchors.get(thread.anchor_id, ())) if thread.anchor_id else ()
         )
         tab_id = ranges[0].tab_id if ranges else None
         placements.append(Placement(thread=thread, tab_id=tab_id, ranges=ranges))
@@ -458,9 +456,7 @@ def _walk_suggestion_ids(
             start_index, end_index = span_start, span_end
         for key, value in node.items():
             if isinstance(key, str) and key in suggestion_ids:
-                _record_suggestion(
-                    found, key, start_index, end_index, tab_id
-                )
+                _record_suggestion(found, key, start_index, end_index, tab_id)
             _walk_suggestion_ids(
                 value, suggestion_ids, start_index, end_index, tab_id, found
             )
@@ -471,9 +467,7 @@ def _walk_suggestion_ids(
             )
     elif isinstance(node, str):
         if node in suggestion_ids:
-            _record_suggestion(
-                found, node, start_index, end_index, tab_id
-            )
+            _record_suggestion(found, node, start_index, end_index, tab_id)
 
 
 def _record_suggestion(

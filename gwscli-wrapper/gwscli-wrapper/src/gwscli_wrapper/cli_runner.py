@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -59,10 +60,13 @@ def run_json_command(
     timeout: float,
     auth_scope: str = "Docs read/update",
     auth_actor: str = "writer",
+    stdin_text: str | None = None,
 ) -> Any:
     """Run one gwscli command without a shell and decode its JSON output."""
     if timeout <= 0:
         raise GwscliError("timeout must be greater than zero.")
+    environment = dict(os.environ)
+    environment["NO_COLOR"] = "1"
     try:
         result = subprocess.run(
             list(arguments),
@@ -71,6 +75,8 @@ def run_json_command(
             timeout=timeout,
             check=False,
             shell=False,
+            input=stdin_text,
+            env=environment,
         )
     except subprocess.TimeoutExpired as error:
         raise GwscliError(
