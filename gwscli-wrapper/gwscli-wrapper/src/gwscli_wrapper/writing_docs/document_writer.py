@@ -172,20 +172,12 @@ class DocumentSession:
         resource, elements, pos, marker_index = self._refresh()
         revision_id = _resource_revision(resource)
         delete_requests = self.renderer.compile_delete(elements, pos, marker_index)
-        _run_update(
-            self, delete_requests, operation="Docs update", revision_id=revision_id
-        )
-
-        _resource_after_delete, _elements_after_delete, _pos_after_delete, _ = (
-            self._refresh(resolve_marker=False)
-        )
-        revision_after_delete = _resource_revision(_resource_after_delete)
         insert_requests = self.renderer.compile_insert(marker_index)
         _run_update(
             self,
-            insert_requests,
+            [*delete_requests, *insert_requests],
             operation="Docs update",
-            revision_id=revision_after_delete,
+            revision_id=revision_id,
         )
 
         resource_after_insert, elements_after_insert, pos_after_insert, _ = (
