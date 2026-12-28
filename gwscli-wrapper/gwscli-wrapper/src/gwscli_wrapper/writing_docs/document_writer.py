@@ -36,10 +36,15 @@ from ..building_docs.writer_builder import DocumentBuilder
 from ..cli_runner import auth_guidance as _auth_guidance
 from ..cli_runner import is_auth_message as _is_auth_message
 from ..confirmation import ALLOW_ONCE_INPUT
+from ..reading_docs.annotations import (
+    collect_comment_anchors,
+    parse_comment_threads,
+)
 from ..reading_docs.common import GwscliError, run_gwscli_json
 from ..verification_docs.writer_verifier import DocumentVerifier
 from ..writer_common import (
     _paragraph_text,
+    _segment_end,
 )
 
 
@@ -71,6 +76,8 @@ class DocumentSession:
         self.usable_width_pt: float | None = None
         self.blocks: list[dict[str, Any]] = []
         self.saved_revision_id: str | None = None
+        self.tracked_comments: list[dict[str, Any]] = []
+        self.orphaned_comments: list[dict[str, Any]] = []
         self.renderer = DocumentRenderer(self)
         self.builder = DocumentBuilder(self)
 
@@ -134,9 +141,14 @@ class DocumentSession:
         session.usable_width_pt = _usable_width(document_tab)
         return session
 
-    def _refresh(self, *, resolve_marker: bool = True) -> tuple[Mapping[str, Any], list[Any], int, int]:
+    def _refresh(
+        self, *, resolve_marker: bool = True, include_comments: bool = False
+    ) -> tuple[Mapping[str, Any], list[Any], int, int]:
         payload = _fetch_resource(
-            self.document_id, timeout=self.timeout, executable=self.executable
+            self.document_id,
+            timeout=self.timeout,
+            executable=self.executable,
+            include_comments=include_comments,
         )
         if not isinstance(payload, Mapping) or not isinstance(
             payload.get("content"), Mapping
@@ -169,7 +181,13 @@ class DocumentSession:
         if not self.blocks:
             raise GwscliError("No report blocks were added; nothing to save.")
 
-        resource, elements, pos, marker_index = self._refresh()
+        resource, elements, pos, marker_index = self._refresh(
+            include_comments=True
+        )
+        self.tracked_comments = _tracked_body_comments(
+            resource, self.tab_id, marker_index, elements
+        )
+        self.orphaned_comments = []
         revision_id = _resource_revision(resource)
         delete_requests = self.renderer.compile_delete(elements, pos, marker_index)
         insert_requests = self.renderer.compile_insert(marker_index)
@@ -181,7 +199,7 @@ class DocumentSession:
         )
 
         resource_after_insert, elements_after_insert, pos_after_insert, _ = (
-            self._refresh(resolve_marker=False)
+            self._refresh(resolve_marker=False, include_comments=True)
         )
         revision_after_insert = _resource_revision(resource_after_insert)
         style_requests, table_fill = self.renderer.compile_formatting(
@@ -195,7 +213,7 @@ class DocumentSession:
                 revision_id=revision_after_insert,
             )
             resource_after_fill, elements_after_fill, pos_after_fill, _ = (
-                self._refresh(resolve_marker=False)
+                self._refresh(resolve_marker=False, include_comments=True)
             )
             revision_after_fill = _resource_revision(resource_after_fill)
             style_requests, _ = self.renderer.compile_formatting(
@@ -216,7 +234,10 @@ class DocumentSession:
             )
 
         final_payload = _fetch_resource(
-            self.document_id, timeout=self.timeout, executable=self.executable
+            self.document_id,
+            timeout=self.timeout,
+            executable=self.executable,
+            include_comments=True,
         )
         if isinstance(final_payload, Mapping) and isinstance(
             final_payload.get("content"), Mapping
@@ -226,13 +247,155 @@ class DocumentSession:
             if isinstance(final_revision, str):
                 self.saved_revision_id = final_revision
                 self.revision_id = final_revision
-        return {
+            self.orphaned_comments = _orphaned_comments(
+                final_payload["content"], self.tab_id, self.tracked_comments
+            )
+        result: dict[str, Any] = {
             "document_id": self.document_id,
             "revision_id": self.saved_revision_id,
+            "orphaned_comments": self.orphaned_comments,
         }
+        if self.orphaned_comments:
+            count = len(self.orphaned_comments)
+            result["comment_warning"] = (
+                f"{count} body-anchored comment(s) were orphaned by body "
+                "regeneration and moved outside the rendered text; re-anchor "
+                "them manually in Google Docs."
+            )
+        return result
 
     def verify(self) -> dict[str, bool]:
         return DocumentVerifier(self).run()
+
+
+def _tracked_body_comments(
+    resource: Mapping[str, Any],
+    tab_id: str | None,
+    marker_index: int,
+    elements: list[Any],
+) -> list[dict[str, Any]]:
+    _resolved_id, document_tab = _resolve_tab_resource(resource, tab_id)
+    anchors = collect_comment_anchors(
+        [(tab_id, document_tab.get("commentAnchors"))]
+    )
+    if not anchors:
+        return []
+    segment_end = _segment_end(elements)
+    tracked: list[dict[str, Any]] = []
+    for thread in parse_comment_threads(resource, True):
+        if not thread.anchor_id:
+            continue
+        ranges = anchors.get(thread.anchor_id, ())
+        if not any(
+            _range_overlaps_region(doc_range, marker_index, segment_end)
+            for doc_range in ranges
+        ):
+            continue
+        tracked.append(
+            {
+                "comment_id": thread.comment_id,
+                "anchor_id": thread.anchor_id,
+                "author": thread.author,
+                "content": thread.content,
+                "quote": thread.quote,
+                "status": thread.status,
+            }
+        )
+    return tracked
+
+
+def _orphaned_comments(
+    resource: Mapping[str, Any],
+    tab_id: str | None,
+    tracked_comments: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    if not tracked_comments:
+        return []
+    _resolved_id, document_tab = _resolve_tab_resource(resource, tab_id)
+    anchors = collect_comment_anchors(
+        [(tab_id, document_tab.get("commentAnchors"))]
+    )
+    spans = _rendered_body_spans(document_tab)
+    orphaned: list[dict[str, Any]] = []
+    for comment in tracked_comments:
+        anchor_id = comment.get("anchor_id")
+        ranges = anchors.get(anchor_id, ()) if isinstance(anchor_id, str) else ()
+        if any(
+            _range_overlaps_spans(doc_range, spans) for doc_range in ranges
+        ):
+            continue
+        entry = {
+            "comment_id": comment.get("comment_id", ""),
+            "author": comment.get("author", ""),
+            "content": comment.get("content", ""),
+            "quote": comment.get("quote", ""),
+            "status": comment.get("status", ""),
+        }
+        if isinstance(anchor_id, str) and anchor_id:
+            entry["anchor_id"] = anchor_id
+        orphaned.append(entry)
+    return orphaned
+
+
+def _range_overlaps_region(
+    doc_range: Any, marker_index: int, segment_end: int
+) -> bool:
+    if doc_range.segment_id:
+        return False
+    start = doc_range.start_index
+    end = doc_range.end_index
+    if start is None or end is None:
+        return False
+    return start < segment_end and end > marker_index
+
+
+def _range_overlaps_spans(
+    doc_range: Any, spans: Sequence[tuple[int, int]]
+) -> bool:
+    if doc_range.segment_id:
+        return False
+    start = doc_range.start_index
+    end = doc_range.end_index
+    if start is None or end is None:
+        return False
+    return any(
+        start < span_end and end > span_start
+        for span_start, span_end in spans
+    )
+
+
+def _rendered_body_spans(document_tab: Mapping[str, Any]) -> list[tuple[int, int]]:
+    body = document_tab.get("body")
+    elements = body.get("content") if isinstance(body, Mapping) else None
+    if not isinstance(elements, list):
+        return []
+    return _rendered_spans(elements)
+
+
+def _rendered_spans(elements: Sequence[Any]) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for element in elements:
+        if not isinstance(element, Mapping):
+            continue
+        start = element.get("startIndex")
+        end = element.get("endIndex")
+        if not isinstance(start, int) or not isinstance(end, int):
+            continue
+        if "paragraph" in element:
+            text = _paragraph_text(element.get("paragraph")).rstrip("\n")
+            if text:
+                spans.append((start, end))
+        elif "table" in element:
+            table = element.get("table")
+            rows = table.get("tableRows") if isinstance(table, Mapping) else None
+            if isinstance(rows, list) and rows:
+                spans.append((start, end))
+        elif "tableOfContents" in element:
+            toc = element.get("tableOfContents")
+            nested = toc.get("content") if isinstance(toc, Mapping) else None
+            if isinstance(nested, list):
+                spans.extend(_rendered_spans(nested))
+    return spans
 
 
 def _resource_revision(resource: Mapping[str, Any] | Any) -> str | None:
@@ -365,10 +528,19 @@ def _usable_width(document_tab: Mapping[str, Any]) -> float | None:
         return None
 
 
-def _fetch_resource(document_id: str, *, timeout: float, executable: str | None) -> Any:
+def _fetch_resource(
+    document_id: str,
+    *,
+    timeout: float,
+    executable: str | None,
+    include_comments: bool = False,
+) -> Any:
+    arguments = ["docs", "read_doc", "--documentId", document_id]
+    if include_comments:
+        arguments.append("--commentsIncluded")
     try:
         return run_gwscli_json(
-            ["docs", "read_doc", "--documentId", document_id],
+            arguments,
             operation="Docs read",
             timeout=timeout,
             executable=executable,

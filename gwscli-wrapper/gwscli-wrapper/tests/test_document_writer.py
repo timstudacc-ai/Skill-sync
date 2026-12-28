@@ -1732,5 +1732,286 @@ class HyperlinkVerificationTests(unittest.TestCase):
         self.assertTrue(checks["links_ok"])
 
 
+def tabbed_payload(
+    elements,
+    *,
+    revision="r1",
+    comments=None,
+    comment_anchors=None,
+    tab_id="t1",
+):
+    document_tab = {
+        "body": {"content": copy.deepcopy(elements)},
+        "documentStyle": {
+            "pageSize": {
+                "width": {"magnitude": 500, "unit": "PT"},
+                "height": {"magnitude": 700, "unit": "PT"},
+            },
+            "marginLeft": {"magnitude": 50, "unit": "PT"},
+            "marginRight": {"magnitude": 50, "unit": "PT"},
+        },
+    }
+    if comment_anchors is not None:
+        document_tab["commentAnchors"] = copy.deepcopy(comment_anchors)
+    content = {
+        "documentId": "doc-1",
+        "revisionId": revision,
+        "tabs": [
+            {
+                "tabProperties": {"tabId": tab_id, "title": "Main"},
+                "documentTab": document_tab,
+            }
+        ],
+    }
+    if comments is not None:
+        content["comments"] = copy.deepcopy(comments)
+    return {"content": content}
+
+
+def comment_anchor(anchor_id, start, end, tab_id="t1"):
+    return {
+        anchor_id: {
+            "anchorId": anchor_id,
+            "ranges": [
+                {"startIndex": start, "endIndex": end, "tabId": tab_id}
+            ],
+        }
+    }
+
+
+def comment_thread(
+    comment_id="comment-1",
+    anchor_id="anchor-1",
+    content="Please clarify.",
+    author="Reviewer",
+    status="OPEN",
+    quote="Old generated text",
+):
+    return {
+        "commentId": comment_id,
+        "anchorId": anchor_id,
+        "headPost": {
+            "postId": comment_id,
+            "content": content,
+            "author": {"displayName": author},
+            "createTime": "2026-12-19T12:22:09.022Z",
+        },
+        "status": status,
+        "plainTextQuote": quote,
+    }
+
+
+class CommentAnchorPreservationTests(unittest.TestCase):
+    def _open_tabbed(self, payload):
+        with patch(
+            "gwscli_wrapper.writing_docs.document_writer.run_gwscli_json",
+            return_value=payload,
+        ):
+            return writer.DocumentSession.open("doc-1", tab_id="t1", timeout=30)
+
+    def _build_new_body(self, session):
+        session.builder.add_heading("1 New section", level=1)
+        session.builder.add_paragraph("New body.")
+
+    def _after_elements(self):
+        elements, *_ = base_elements()
+        return generated_elements(
+            elements,
+            ["1 New section", "New body."],
+            styles=["HEADING_1", "NORMAL_TEXT"],
+        )
+
+    def _save_with_payloads(self, session, pre, after, final):
+        with patch(
+            "gwscli_wrapper.writing_docs.document_writer.shutil.which",
+            return_value="gwscli",
+        ), patch(
+            "gwscli_wrapper.writing_docs.document_writer.subprocess.run",
+            return_value=run_result(final),
+        ), patch(
+            "gwscli_wrapper.writing_docs.document_writer._fetch_resource",
+            side_effect=[pre, after, final],
+        ):
+            return session.save()
+
+    def _verify_with_final(self, session, final):
+        with patch(
+            "gwscli_wrapper.writing_docs._fetch_resource",
+            return_value=final,
+        ):
+            return session.verify()
+
+    def test_body_comment_orphaned_after_save(self):
+        elements, _title, _heading, old_body = base_elements()
+        comments = [
+            comment_thread(
+                content="Please clarify the value.",
+                quote="Old generated text",
+            )
+        ]
+        anchors = comment_anchor(
+            "anchor-1", old_body["startIndex"], old_body["endIndex"]
+        )
+        pre = tabbed_payload(
+            elements,
+            revision="r1",
+            comments=comments,
+            comment_anchors=anchors,
+        )
+        after_elements = self._after_elements()
+        tail = after_elements[-1]
+        final_anchors = comment_anchor(
+            "anchor-1", tail["startIndex"], tail["endIndex"]
+        )
+        after = tabbed_payload(
+            after_elements,
+            revision="r2",
+            comments=comments,
+            comment_anchors=final_anchors,
+        )
+        final = tabbed_payload(
+            after_elements,
+            revision="r3",
+            comments=comments,
+            comment_anchors=final_anchors,
+        )
+        session = self._open_tabbed(pre)
+        self._build_new_body(session)
+
+        result = self._save_with_payloads(session, pre, after, final)
+
+        self.assertEqual(len(result["orphaned_comments"]), 1)
+        orphaned = result["orphaned_comments"][0]
+        self.assertEqual(orphaned["comment_id"], "comment-1")
+        self.assertEqual(orphaned["author"], "Reviewer")
+        self.assertEqual(orphaned["content"], "Please clarify the value.")
+        self.assertEqual(orphaned["quote"], "Old generated text")
+        self.assertEqual(orphaned["status"], "OPEN")
+        self.assertEqual(orphaned["anchor_id"], "anchor-1")
+        self.assertIn("comment_warning", result)
+        self.assertIn("re-anchor", result["comment_warning"])
+        checks = self._verify_with_final(session, final)
+        self.assertFalse(checks["comments_anchored"])
+        self.assertEqual(len(session.orphaned_comments), 1)
+
+    def test_body_comment_remains_anchored_after_save(self):
+        elements, _title, _heading, old_body = base_elements()
+        comments = [comment_thread()]
+        anchors = comment_anchor(
+            "anchor-1", old_body["startIndex"], old_body["endIndex"]
+        )
+        pre = tabbed_payload(
+            elements,
+            revision="r1",
+            comments=comments,
+            comment_anchors=anchors,
+        )
+        after_elements = self._after_elements()
+        new_body = after_elements[2]
+        final_anchors = comment_anchor(
+            "anchor-1", new_body["startIndex"], new_body["endIndex"]
+        )
+        after = tabbed_payload(
+            after_elements,
+            revision="r2",
+            comments=comments,
+            comment_anchors=final_anchors,
+        )
+        final = tabbed_payload(
+            after_elements,
+            revision="r3",
+            comments=comments,
+            comment_anchors=final_anchors,
+        )
+        session = self._open_tabbed(pre)
+        self._build_new_body(session)
+
+        result = self._save_with_payloads(session, pre, after, final)
+
+        self.assertEqual(result["orphaned_comments"], [])
+        self.assertNotIn("comment_warning", result)
+        checks = self._verify_with_final(session, final)
+        self.assertTrue(checks["comments_anchored"])
+        self.assertEqual(session.orphaned_comments, [])
+
+    def test_no_comments_document_is_anchored(self):
+        elements, *_ = base_elements()
+        pre = tabbed_payload(elements, revision="r1")
+        after_elements = self._after_elements()
+        after = tabbed_payload(after_elements, revision="r2")
+        final = tabbed_payload(after_elements, revision="r3")
+        session = self._open_tabbed(pre)
+        self._build_new_body(session)
+
+        result = self._save_with_payloads(session, pre, after, final)
+
+        self.assertEqual(result["orphaned_comments"], [])
+        self.assertNotIn("comment_warning", result)
+        checks = self._verify_with_final(session, final)
+        self.assertTrue(checks["comments_anchored"])
+
+    def test_front_matter_comment_before_marker_not_reported(self):
+        elements, title, _heading, _old_body = base_elements()
+        comments = [
+            comment_thread(
+                comment_id="comment-front",
+                anchor_id="anchor-front",
+                content="Title feedback.",
+                quote="Corporate title",
+            )
+        ]
+        anchors = comment_anchor(
+            "anchor-front", title["startIndex"], title["endIndex"]
+        )
+        pre = tabbed_payload(
+            elements,
+            revision="r1",
+            comments=comments,
+            comment_anchors=anchors,
+        )
+        after_elements = self._after_elements()
+        after = tabbed_payload(
+            after_elements,
+            revision="r2",
+            comments=comments,
+            comment_anchors={},
+        )
+        final = tabbed_payload(
+            after_elements,
+            revision="r3",
+            comments=comments,
+            comment_anchors={},
+        )
+        session = self._open_tabbed(pre)
+        self._build_new_body(session)
+
+        result = self._save_with_payloads(session, pre, after, final)
+
+        self.assertEqual(session.tracked_comments, [])
+        self.assertEqual(result["orphaned_comments"], [])
+        self.assertNotIn("comment_warning", result)
+        checks = self._verify_with_final(session, final)
+        self.assertTrue(checks["comments_anchored"])
+
+    def test_fetch_resource_adds_comments_flag(self):
+        with patch(
+            "gwscli_wrapper.writing_docs.document_writer.run_gwscli_json",
+            return_value={"content": {}},
+        ) as mocked:
+            writer._fetch_resource(
+                "doc-1", timeout=5, executable="/usr/bin/gwscli"
+            )
+            writer._fetch_resource(
+                "doc-1",
+                timeout=5,
+                executable="/usr/bin/gwscli",
+                include_comments=True,
+            )
+        plain_args = mocked.call_args_list[0].args[0]
+        comments_args = mocked.call_args_list[1].args[0]
+        self.assertNotIn("--commentsIncluded", plain_args)
+        self.assertIn("--commentsIncluded", comments_args)
+
+
 if __name__ == "__main__":
     unittest.main()

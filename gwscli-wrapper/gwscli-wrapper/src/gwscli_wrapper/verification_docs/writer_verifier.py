@@ -25,13 +25,21 @@ class DocumentVerifier:
         self._session = session
 
     def run(self) -> dict[str, bool]:
-        from ..writing_docs import _fetch_resource, _resolve_regen_point, _resolve_tab_resource
+        from ..writing_docs import (
+            _fetch_resource,
+            _orphaned_comments,
+            _resolve_regen_point,
+            _resolve_tab_resource,
+        )
 
         session = self._session
         if session.source_snapshot is None or session.regen_element_pos is None:
             raise GwscliError("document must be created with DocumentSession.open().")
         payload = _fetch_resource(
-            session.document_id, timeout=session.timeout, executable=session.executable
+            session.document_id,
+            timeout=session.timeout,
+            executable=session.executable,
+            include_comments=True,
         )
         if not isinstance(payload, Mapping) or not isinstance(
             payload.get("content"), Mapping
@@ -303,6 +311,10 @@ class DocumentVerifier:
         else:
             checks["links_ok"] = True
 
+        session.orphaned_comments = _orphaned_comments(
+            dict(current), session.tab_id, session.tracked_comments
+        )
+        checks["comments_anchored"] = not session.orphaned_comments
         session.last_snapshot = copy.deepcopy(dict(current))
         return checks
 
