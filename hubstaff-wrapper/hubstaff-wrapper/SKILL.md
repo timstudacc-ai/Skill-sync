@@ -51,54 +51,75 @@ Missing optional v1 fields appear as `null` or empty lists; do not invent values
 
 ## Writing tasks
 
-The writer always defaults to a dry run. First run without `--apply`, inspect `target` and `payload`, then run the same command with `--apply`. Never add `--apply` on the first attempt.
+The writer reads a JSON file for every write command and always defaults to a dry run. First run without `--apply`, inspect `target` and `payload`, then run the same command with `--apply`. Never add `--apply` on the first attempt.
+
+Write JSON uses flat wrapper field names, not the reader's nested output format. Unknown keys are rejected before any Hubstaff request. Files are UTF-8 JSON objects.
 
 ### Create a task
 
 ```bash
-hubstaff-wrapper-writer create \
-  --subject "Task subject" \
-  --project "Project name" \
-  --list "List name" \
-  [--description "Task body"] \
-  [--due-on 2026-02-01 | --due-at 2026-02-01T12:00:00Z] \
-  [--estimate-hours 2.5] \
-  [--assignees "Ann Smith,Bob Jones"] \
-  [--labels "Bug,Feature"] \
-  [--followers "Bob Jones"]
+hubstaff-wrapper-writer create task.json \
+  [--map-path DIR] [--timeout SECONDS]
 ```
 
-`--subject`, `--project`, and `--list` are required. Use either `--due-on` (date) or `--due-at` (timezone-aware timestamp; offset is converted to UTC); never both. Names in `--assignees`, `--labels`, and `--followers` must match project members or labels exactly. Done-type lists are excluded unless the list lookup explicitly includes them; the CLI does not expose done lists for creation, so choose a normal list.
+```json
+{
+  "subject": "Task subject",
+  "project": "Project name",
+  "list": "List name",
+  "description": "Task body",
+  "due_on": "2026-02-01",
+  "estimate_hours": 2.5,
+  "assignees": ["Ann Smith", "Bob Jones"],
+  "labels": ["Bug", "Feature"],
+  "followers": ["Bob Jones"]
+}
+```
+
+`subject`, `project`, and `list` are required. Use either `due_on` (date) or `due_at` (timezone-aware timestamp; offset is converted to UTC); never both. Names in `assignees`, `labels`, and `followers` must match project members or labels exactly. Null optional fields are treated as absent. Done-type lists are excluded unless the list lookup explicitly includes them; the CLI does not expose done lists for creation, so choose a normal list.
 
 The create command posts to the resolved list, prints the created task, and caches the new task ID.
 
 ### Update a task
 
 ```bash
-hubstaff-wrapper-writer update "Task display name" \
+hubstaff-wrapper-writer update "Task display name" patch.json \
   [--project "Project name"] \
-  [--subject "New subject"] \
-  [--description "New body" | --clear-description] \
-  [--due-on 2026-03-01 | --due-at 2026-03-01T09:00:00Z | --clear-deadline] \
-  [--estimate-hours 4 | --clear-estimate-hours] \
-  [--assignees "Ann Smith" | --clear-assignees] \
-  [--labels "Bug" | --clear-labels] \
-  [--external-id 12345]
+  [--map-path DIR] [--timeout SECONDS]
 ```
 
-The wrapper resolves the task, fetches the current task fresh, and sends only fields that differ from the current v1 values. Use the `--clear-*` flags to explicitly clear a field; omitting a flag leaves it untouched. Passing `--clear-description` sends `null`, `--clear-deadline` sends `null` for both `due_on` and `due_at`, `--clear-estimate-hours` sends `null`, and `--clear-assignees` or `--clear-labels` sends `[]`.
+```json
+{
+  "subject": "New subject",
+  "description": "New body",
+  "due_on": "2026-03-01",
+  "estimate_hours": 4,
+  "assignees": ["Ann Smith"],
+  "labels": ["Bug"],
+  "external_id": 12345
+}
+```
 
-`--followers` on update is rejected because v1 task update does not support `follower_ids`. Do not try to work around this by editing raw payloads.
+The wrapper resolves the task, fetches the current task fresh, and reads the patch file. Only non-null fields from the JSON are applied; a field set to `null` or omitted preserves the current value. The payload sent to Hubstaff contains only fields that differ from the current v1 values. An empty list for `assignees` or `labels` clears that list; for scalar fields such as `description` or deadlines, use the Python API with an explicit `None` field in `TaskPatch` if clearing is required.
+
+`followers` is rejected because v1 task update does not support `follower_ids`. Do not try to work around this by editing raw payloads.
 
 If the subject changes, the ID cache is refreshed automatically. If the update reports no changes, do not retry with `--apply`.
 
 ### Add a comment
 
 ```bash
-hubstaff-wrapper-writer comment "Task display name" "Comment text" [--project "Project name"]
+hubstaff-wrapper-writer comment "Task display name" comment.json \
+  [--project "Project name"] [--map-path DIR] [--timeout SECONDS]
 ```
 
-Add `--apply` only after reviewing the dry-run JSON. Comments are append-only; the wrapper cannot edit or delete them.
+```json
+{
+  "content": "Comment text; links such as https://example.com stay plain text."
+}
+```
+
+`content` is required and must be a non-empty string; unknown keys are rejected. `attachments` is rejected because Hubstaff Tasks API v1 has no attachment upload for comments. Add `--apply` only after reviewing the dry-run JSON. Comments are append-only; the wrapper cannot edit or delete them.
 
 ## Behavior to rely on
 
@@ -107,12 +128,13 @@ Add `--apply` only after reviewing the dry-run JSON. Comments are append-only; t
 - **Pagination:** all collection endpoints are paged until an empty page is returned.
 - **Auth and token expiry:** an expired stored token is refreshed automatically before the request by running `hubstaff check`; an unexpired token is not refreshed. Refresh failures and 401/403 stop with guidance to run `hubstaff check` or set `HUBSTAFF_ACCESS_TOKEN`. Only HTTP 429 is retried, with `Retry-After` honored and bounded attempts.
 - **Unknown create outcome:** if the connection fails while creating, the wrapper reports an unknown write outcome instead of retrying. Check in Hubstaff whether the task exists before recreating it.
+- **JSON input validation:** create, update, and comment loaders reject malformed JSON, non-object roots, unknown keys, and invalid field types before resolving names or calling Hubstaff.
 - **No server lock version:** v1 has no lock field; the wrapper relies on reading the task immediately before computing the diff.
 
 ## v1 limits
 
 - Only v1 fields are used. There is no `metadata` object, no v2 IDs, and no v2 endpoints.
-- Attachments are read-only metadata; upload is not available.
+- Attachments are read-only metadata; upload is not available, and comment JSON rejects `attachments`.
 - Hyperlinks and user mentions are passed through as plain string content; maintain the text the user gave without trying to serialize mention or link markup.
 
 ## Python API for scripts

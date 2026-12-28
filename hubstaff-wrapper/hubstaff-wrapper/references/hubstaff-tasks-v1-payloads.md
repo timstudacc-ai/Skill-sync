@@ -29,6 +29,14 @@ Collection endpoints accept `page_start_id` (default 0) and `page_limit`. `page_
 
 Retry only HTTP 429, honoring `Retry-After` with bounded attempts. HTTP 401/403 surface as `AuthError`; others as `ApiError`.
 
+## Writer JSON input
+
+The writer CLI accepts flat JSON files and validates them before resolving names or calling Hubstaff. Unknown keys are rejected. Write JSON is distinct from the reader's nested output.
+
+- Create: `create task.json`; required keys `subject`, `project`, `list`. Optional keys: `description`, `due_on` or `due_at` (not both), `estimate_hours`, `assignees`, `labels`, `followers`.
+- Update: `update "Task display name" patch.json`; allowed keys: `subject`, `description`, `due_on`, `due_at`, `estimate_hours`, `assignees`, `labels`, `external_id`. Non-null values update the field; `null` and omitted fields preserve the current value. An empty `assignees` or `labels` list clears that list. `followers` is rejected. Null/omitted fields are passed to the model as `UNSET`, so only changed non-null values appear in the PATCH payload.
+- Comment: `comment "Task display name" comment.json`; required key `content` (non-empty plain-text string). `attachments` is rejected because v1 has no comment attachment upload; links remain literal text.
+
 ## Request bodies
 
 The wrapper sends nested JSON. The API also accepts form-urlencoded bodies using the bracketed names in the left column.

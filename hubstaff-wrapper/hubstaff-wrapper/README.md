@@ -26,14 +26,52 @@ Read a task into JSON:
 hubstaff-wrapper "Task display name" --output task.json [--project "Project name"]
 ```
 
-Write commands print the resolved target and rendered payload by default. Add `--apply` only after checking the dry run.
+Write commands take a JSON input file, print the resolved target and rendered payload by default, and require `--apply` for any remote write. Unknown JSON keys and invalid values are rejected before any Hubstaff request.
+
+Create task from JSON:
+
+```json
+{
+  "subject": "Subject",
+  "project": "Project",
+  "list": "Todo",
+  "description": "Task body",
+  "due_on": "2026-02-01",
+  "estimate_hours": 2.5,
+  "assignees": ["Ann Smith"],
+  "labels": ["Bug"],
+  "followers": ["Bob Jones"]
+}
+```
+
+Update task from JSON (only non-null fields are applied; `null` or omitted fields preserve the current value):
+
+```json
+{
+  "subject": "New subject",
+  "description": "New body",
+  "due_on": "2026-03-01",
+  "estimate_hours": 4,
+  "assignees": ["Ann Smith"],
+  "labels": ["Bug"],
+  "external_id": 12345
+}
+```
+
+Comment from JSON (plain text content only; `attachments` is rejected because v1 cannot upload comment attachments):
+
+```json
+{
+  "content": "Comment text; https://example.com links stay plain text."
+}
+```
 
 ```bash
-hubstaff-wrapper-writer create --subject "Subject" --project "Project" --list "Todo"
-hubstaff-wrapper-writer create --subject "Subject" --project "Project" --list "Todo" --apply
-hubstaff-wrapper-writer update "Task display name" --description "New body" --project "Project"
-hubstaff-wrapper-writer update "Task display name" --description "New body" --project "Project" --apply
-hubstaff-wrapper-writer comment "Task display name" "Comment text" --project "Project" --apply
+hubstaff-wrapper-writer create task.json
+hubstaff-wrapper-writer create task.json --apply
+hubstaff-wrapper-writer update "Task display name" patch.json --project "Project"
+hubstaff-wrapper-writer update "Task display name" patch.json --project "Project" --apply
+hubstaff-wrapper-writer comment "Task display name" comment.json --project "Project" --apply
 ```
 
 ## Python API
@@ -57,8 +95,9 @@ Resolved IDs are stored in `task_to_id_map.json` and `project_to_id_map.json` un
 ## v1 limitations
 
 - Fields come only from the Tasks API v1 schema; no v2 fields or IDs.
-- Attachments are read-only metadata; upload is unsupported.
+- Attachments are read-only metadata; upload is unsupported, and comment JSON rejects `attachments`.
 - `PATCH /v1/tasks/{task_id}` does not accept `follower_ids`; follower changes are rejected.
+- Writer JSON update `null` and omitted fields preserve the current task value; an empty `assignees` or `labels` list clears that list, and the Python `TaskPatch` API still supports explicit `None` clearing.
 - Comments are append-only.
 - Hyperlinks and mentions are passed through as ordinary text.
 - Updates fetch the current task before computing a delta because v1 has no lock version.
