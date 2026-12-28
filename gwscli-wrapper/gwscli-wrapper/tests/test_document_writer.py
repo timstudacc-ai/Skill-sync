@@ -439,7 +439,6 @@ class SavePipelineTests(unittest.TestCase):
             "gwscli_wrapper.writing_docs.document_writer._fetch_resource",
             side_effect=[
                 payload_with(elements),
-                payload_with(after_delete(elements), "r1"),
                 payload_with(after, "r2"),
                 payload_with(after, "r3"),
             ],
@@ -471,6 +470,140 @@ class SavePipelineTests(unittest.TestCase):
         marker = heading["startIndex"]
         for value in deletes:
             self.assertGreaterEqual(value, marker)
+
+    def test_every_update_call_receives_allow_once(self):
+        elements, _title, heading, _old_body = base_elements()
+
+        def build(session):
+            session.builder.add_heading("1 Data", level=1)
+            session.builder.add_table(["Name", "Value"], [["A", "1"]])
+
+        marker = heading["startIndex"]
+        para = _paragraph("1 Data", start=marker, style="HEADING_1")
+        table = _table_element(para["endIndex"], [["", ""], ["", ""]])
+        tail = {
+            "startIndex": table["endIndex"],
+            "endIndex": table["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        after_structure = [elements[0], para, table, tail]
+        session, _ = open_session()
+        build(session)
+        calls = []
+
+        def fake_run(arguments, **kwargs):
+            calls.append((arguments, kwargs))
+            return run_result(payload_with(after_structure, "r9"))
+
+        with patch("gwscli_wrapper.writing_docs.document_writer.shutil.which",
+                   return_value="gwscli"), patch(
+            "gwscli_wrapper.writing_docs.document_writer.subprocess.run",
+            side_effect=fake_run,
+        ), patch(
+            "gwscli_wrapper.writing_docs.document_writer._fetch_resource",
+            side_effect=[
+                payload_with(elements),
+                payload_with(after_structure, "r2"),
+                payload_with(after_structure, "r3"),
+                payload_with(after_structure, "r4"),
+            ],
+        ):
+            session.save()
+        self.assertEqual(len(calls), 3)
+        for arguments, kwargs in calls:
+            self.assertEqual(arguments[1:3], ["docs", "update_doc"])
+            self.assertEqual(kwargs["input"], "ALLOW_ONCE\n")
+
+    def test_delete_and_insert_are_same_batch(self):
+        elements, _title, _heading, _old_body = base_elements()
+
+        def build(session):
+            session.builder.add_heading("1 New section", level=1)
+            session.builder.add_paragraph("New body.")
+
+        after = generated_elements(
+            elements,
+            ["1 New section", "New body."],
+            styles=["HEADING_1", "NORMAL_TEXT"],
+        )
+        session, _ = open_session()
+        build(session)
+        seen = []
+
+        def fake_run(arguments, **kwargs):
+            seen.append(arguments)
+            return run_result(payload_with(after, "r9"))
+
+        with patch("gwscli_wrapper.writing_docs.document_writer.shutil.which",
+                   return_value="gwscli"), patch(
+            "gwscli_wrapper.writing_docs.document_writer.subprocess.run",
+            side_effect=fake_run,
+        ), patch(
+            "gwscli_wrapper.writing_docs.document_writer._fetch_resource",
+            side_effect=[
+                payload_with(elements),
+                payload_with(after, "r2"),
+                payload_with(after, "r3"),
+            ],
+        ):
+            session.save()
+        batches = [
+            [
+                json.loads(arguments[index + 1])
+                for index, token in enumerate(arguments)
+                if token == "--requests"
+            ]
+            for arguments in seen
+        ]
+        self.assertEqual(len(batches), 2)
+        self.assertTrue(
+            any("deleteContentRange" in request for request in batches[0])
+        )
+        self.assertTrue(any("insertText" in request for request in batches[0]))
+        for batch in batches[1:]:
+            self.assertFalse(
+                any("deleteContentRange" in request for request in batch)
+            )
+
+    def test_failed_combined_batch_raises_without_prior_delete(self):
+        elements, _title, _heading, _old_body = base_elements()
+
+        def build(session):
+            session.builder.add_heading("1 New section", level=1)
+            session.builder.add_paragraph("New body.")
+
+        session, _ = open_session()
+        build(session)
+        seen = []
+
+        def fake_run(arguments, **kwargs):
+            seen.append(arguments)
+            return subprocess.CompletedProcess(
+                args=[], returncode=1, stdout="", stderr="rejected"
+            )
+
+        with patch("gwscli_wrapper.writing_docs.document_writer.shutil.which",
+                   return_value="gwscli"), patch(
+            "gwscli_wrapper.writing_docs.document_writer.subprocess.run",
+            side_effect=fake_run,
+        ), patch(
+            "gwscli_wrapper.writing_docs.document_writer._fetch_resource",
+            return_value=payload_with(elements),
+        ):
+            with self.assertRaises(GwscliError):
+                session.save()
+        self.assertEqual(len(seen), 1)
+        requests = [
+            json.loads(seen[0][index + 1])
+            for index, token in enumerate(seen[0])
+            if token == "--requests"
+        ]
+        self.assertTrue(
+            any("deleteContentRange" in request for request in requests)
+        )
+        self.assertTrue(any("insertText" in request for request in requests))
+        control = json.loads(seen[0][seen[0].index("--writeControl") + 1])
+        self.assertEqual(control["requiredRevisionId"], "r1")
 
     def test_second_save_only_changes_sections(self):
         def build(session):
@@ -507,7 +640,6 @@ class SavePipelineTests(unittest.TestCase):
                 payload_with(elements),
                 payload_with(after_structure, "r2"),
                 payload_with(after_structure, "r3"),
-                payload_with(after_structure, "r4"),
             ],
         ):
             session.save()
@@ -558,7 +690,6 @@ class SavePipelineTests(unittest.TestCase):
                 payload_with(after_structure, "r2"),
                 payload_with(after_structure, "r3"),
                 payload_with(after_structure, "r4"),
-                payload_with(after_structure, "r5"),
             ],
         ):
             session.save()
@@ -608,7 +739,6 @@ class SavePipelineTests(unittest.TestCase):
                 payload_with(after_structure, "r2"),
                 payload_with(after_structure, "r3"),
                 payload_with(after_structure, "r4"),
-                payload_with(after_structure, "r5"),
             ],
         ):
             session.save()
@@ -704,9 +834,8 @@ class ScriptRunnerTests(unittest.TestCase):
             payloads = [
                 payload_with(elements, "r1"),
                 payload_with(elements, "r1"),
-                payload_with(after_delete(elements), "r2"),
+                payload_with(after, "r2"),
                 payload_with(after, "r3"),
-                payload_with(after, "r4"),
             ]
         with patch(
             "gwscli_wrapper.writing_docs.document_writer._fetch_resource", side_effect=payloads

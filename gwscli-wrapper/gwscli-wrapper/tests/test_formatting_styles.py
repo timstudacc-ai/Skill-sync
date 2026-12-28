@@ -1864,10 +1864,9 @@ class StyledSavePipelineTests(unittest.TestCase):
 
         payloads = [
             payload_with(elements, "r1"),
-            payload_with(after_delete(elements), "r2"),
+            payload_with(after_structure, "r2"),
             payload_with(after_structure, "r3"),
             payload_with(after_structure, "r4"),
-            payload_with(after_structure, "r5"),
         ]
         with patch(
             "gwscli_wrapper.writing_docs.document_writer.shutil.which",
@@ -1891,12 +1890,12 @@ class StyledSavePipelineTests(unittest.TestCase):
                     control = json.loads(arguments[index + 1])
                     revisions.append(control["requiredRevisionId"])
             batches.append(requests)
-        self.assertEqual(len(batches), 4)
-        self.assertEqual(revisions, ["r1", "r2", "r3", "r4"])
+        self.assertEqual(len(batches), 3)
+        self.assertEqual(revisions, ["r1", "r2", "r3"])
         self.assertTrue(
-            any("insertText" in request for request in batches[2])
+            any("insertText" in request for request in batches[0])
         )
-        style_batch = batches[3]
+        style_batch = batches[2]
         self.assertTrue(
             any(
                 request.get("updateTextStyle", {})

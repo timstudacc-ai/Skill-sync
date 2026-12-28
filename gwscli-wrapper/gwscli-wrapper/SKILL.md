@@ -356,7 +356,7 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 - Pass subprocess arguments as a list with `shell=False`; the ID is user input.
 - Keep the Markdown faithful to the returned content. Do not fabricate missing text or formatting.
 - Apply the finite subprocess timeout and report timeouts clearly.
-- The wrapper uses staged read/delete/read/insert/read/format operations with revision checks. These stages are not one transaction, so a later failure must be reported and inspected rather than hidden or blindly retried.
+- The wrapper combines the delete and skeleton insert requests into one `gwscli docs update_doc` batch with a revision check, then applies table fill and formatting in separate later batches. These stages are not one transaction, so a later failure must be reported and inspected rather than hidden or blindly retried. Each `update_doc` invocation receives its own `ALLOW_ONCE` input on stdin.
 
 ## Scope and related capabilities
 
