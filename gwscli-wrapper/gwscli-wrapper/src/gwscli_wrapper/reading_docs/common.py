@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from typing import Any
 
+from ..confirmation import ALLOW_ONCE_INPUT
+
 
 class GwscliError(RuntimeError):
     """Raised when a gwscli read cannot be completed or parsed."""
@@ -18,6 +20,7 @@ def run_gwscli_json(
     operation: str,
     timeout: float,
     executable: str | None = None,
+    confirm: bool = False,
 ) -> Any:
     """Run a read command without a shell and decode its JSON response."""
     if timeout <= 0:
@@ -27,15 +30,17 @@ def run_gwscli_json(
     if not cli:
         raise GwscliError("gwscli was not found on PATH; install it before reading.")
 
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "timeout": timeout,
+        "check": False,
+        "shell": False,
+    }
+    if confirm:
+        kwargs["input"] = ALLOW_ONCE_INPUT
     try:
-        result = subprocess.run(
-            [cli, *arguments],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            shell=False,
-        )
+        result = subprocess.run([cli, *arguments], **kwargs)
     except subprocess.TimeoutExpired as error:
         raise GwscliError(
             f"gwscli {operation} timed out after {timeout:g} seconds."

@@ -5,6 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
+from gwscli_wrapper.cli_runner import run_json_command
 from gwscli_wrapper.drive_ops import CopiedDocument, DocumentCopier
 from gwscli_wrapper.reading_docs import GwscliError
 
@@ -65,6 +66,19 @@ class DocumentCopierTests(unittest.TestCase):
         self.assertTrue(run.call_args.kwargs["capture_output"])
         self.assertTrue(run.call_args.kwargs["text"])
         self.assertEqual(run.call_args.kwargs["timeout"], 12)
+        self.assertEqual(run.call_args.kwargs["input"], "ALLOW_ONCE\n")
+
+    def test_run_json_command_omits_input_unless_confirmed(self):
+        with patch(
+            "gwscli_wrapper.cli_runner.subprocess.run",
+            return_value=_completed({"ok": True}),
+        ) as run:
+            run_json_command(
+                ["gwscli", "docs", "read_doc", "--documentId", "doc-1"],
+                operation="Docs read",
+                timeout=5,
+            )
+        self.assertNotIn("input", run.call_args.kwargs)
 
     def test_omits_parent_flag_when_not_provided(self):
         payload = {

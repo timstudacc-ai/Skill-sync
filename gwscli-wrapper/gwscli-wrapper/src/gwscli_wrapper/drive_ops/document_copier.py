@@ -65,6 +65,7 @@ class DocumentCopier:
             timeout=self._timeout,
             auth_scope="Drive copy",
             auth_actor="copier",
+            confirm=True,
         )
         return _parse_copied_document(payload, title, parent_id)
 

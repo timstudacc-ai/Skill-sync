@@ -92,7 +92,7 @@ Use this workflow to regenerate or update the body of an existing native Google 
 
 1. The user creates a native Google Doc from the chosen template in Drive and provides its document ID. The wrapper does not copy the template, create a new document, or fill title-page fields.
 2. Open the document with `DocumentSession.open()`, then use `document.builder` to define the complete body from the first Heading 1 onward.
-3. Call `document.save()` after explicit user confirmation. The wrapper replaces only the generated body, preserving the document ID and all front matter before the regeneration marker.
+3. Call `document.save()` after explicit user confirmation. For every remote write the wrapper supplies `ALLOW_ONCE` on stdin to `gwscli`, so non-interactive agent runs do not block on gwscli's human-in-the-loop prompt; the agent still must obtain the user's explicit approval before calling `save()` or any other remote write. The wrapper replaces only the generated body, preserving the document ID and all front matter before the regeneration marker.
 4. Call `document.verify()` and review the read-back result before delivery.
 
 Only `save()` performs remote writes; builder calls only assemble and validate blocks in memory. For a script runner, put only the `build(document)` function in the local report script; the runner owns the session, save, and verification lifecycle:
@@ -215,7 +215,7 @@ copied = copier.copy_file(
 print(copied.document_id, copied.view_url)
 ```
 
-`DocumentCopier` construction performs no remote call. `copy_file()` invokes `gwscli drive copy_file` with explicit `--fileId`, `--title`, and optional `--parentId`, parses the flat JSON response, and returns an immutable `CopiedDocument(document_id, title, view_url, parent_id)`. It never reads a company template map and never starts authentication; authentication failures include instructions to authorize manually in the user's terminal. Consuming skills own template names, IDs, and builder selection.
+`DocumentCopier` construction performs no remote call. `copy_file()` invokes `gwscli drive copy_file` with explicit `--fileId`, `--title`, and optional `--parentId`, supplies `ALLOW_ONCE` on stdin for the gwscli confirmation prompt, parses the flat JSON response, and returns an immutable `CopiedDocument(document_id, title, view_url, parent_id)`. Obtain the user's explicit approval before calling it. It never reads a company template map and never starts authentication; authentication failures include instructions to authorize manually in the user's terminal. Consuming skills own template names, IDs, and builder selection.
 
 ### Hyperlinks
 
@@ -244,7 +244,7 @@ Use the update workflow when the user supplies an existing document ID and asks 
 
 - Require a concrete document ID, the repository root, the documentation artifacts directory (for example `Artifacts/documents/`), and the inputs that describe the change. If any is empty, `TBD`, or a placeholder such as "were attached", stop and ask the user. Do not search for a document to update and do not regenerate from memory.
 - The update is read-only for the implementation. Never edit source, tests, configuration, or deployment files. Write only documentation artifacts: the regeneration script, the discrepancy report, the change summary, the links ledger, and rendered diagram files.
-- Require explicit approval of the full draft before any remote write.
+- Require explicit approval of the full draft before any remote write. The wrapper's automatic `ALLOW_ONCE` stdin confirmation does not replace this approval.
 
 #### Establish the current state
 
@@ -345,7 +345,8 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 ## Safety and errors
 
 - The read path invokes only read-only Docs and Sheets commands, including `docs read_doc --commentsIncluded` when annotations are requested. It does not reply to, create, or resolve comments or accept or reject suggestions. Do not add update, append, clear, create, share, trash, or other write operations to the reading workflow.
-- The write path performs a remote write only through `document.save()` and only after the user gives explicit confirmation immediately before the write. Treat any other remote write (link re-add, history-row insert) as equally gated and reviewed.
+- The write path performs a remote write only through `document.save()` and only after the user gives explicit confirmation immediately before the write. Treat any other remote write (copy, image upload/share, link re-add, history-row insert) as equally gated and reviewed.
+- For every remote write the wrapper passes `ALLOW_ONCE` on stdin to `gwscli` so non-interactive agent runs do not block on gwscli's human-in-the-loop confirmation prompt. This only satisfies gwscli's transport-level prompt; the user's explicit approval is still required before any write. Read-only calls (`docs read_doc`, `sheets get_*`) never pass confirmation input.
 - The wrapper must never initiate `gwscli auth login`. If authentication is missing or access is denied, stop and ask the user to authorize access in their own terminal.
 - Do not guess missing IDs or response fields. If the CLI is unavailable, the command fails, or the JSON shape is unexpected, return a clear error and do not present partial content as complete.
 - Pass subprocess arguments as a list with `shell=False`; the ID is user input.

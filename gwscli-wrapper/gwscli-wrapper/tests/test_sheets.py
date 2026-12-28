@@ -116,6 +116,7 @@ class ReadSpreadsheetTests(unittest.TestCase):
             ],
         )
         self.assertFalse(run.call_args.kwargs["shell"])
+        self.assertNotIn("input", run.call_args.kwargs)
         which.assert_called_once_with("gwscli")
 
     @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value="gwscli")
@@ -139,6 +140,7 @@ class ReadSpreadsheetTests(unittest.TestCase):
                 "--includeGridData=true",
             ],
         )
+        self.assertNotIn("input", run.call_args.kwargs)
 
 
 class SheetCommandLineTests(unittest.TestCase):

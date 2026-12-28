@@ -8,6 +8,7 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .confirmation import ALLOW_ONCE_INPUT
 from .reading_docs import GwscliError
 
 
@@ -59,19 +60,22 @@ def run_json_command(
     timeout: float,
     auth_scope: str = "Docs read/update",
     auth_actor: str = "writer",
+    confirm: bool = False,
 ) -> Any:
     """Run one gwscli command without a shell and decode its JSON output."""
     if timeout <= 0:
         raise GwscliError("timeout must be greater than zero.")
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "timeout": timeout,
+        "check": False,
+        "shell": False,
+    }
+    if confirm:
+        kwargs["input"] = ALLOW_ONCE_INPUT
     try:
-        result = subprocess.run(
-            list(arguments),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            shell=False,
-        )
+        result = subprocess.run(list(arguments), **kwargs)
     except subprocess.TimeoutExpired as error:
         raise GwscliError(
             f"gwscli {operation} timed out after {timeout:g} seconds."

@@ -425,9 +425,11 @@ class SavePipelineTests(unittest.TestCase):
         session, _ = open_session()
         build(session)
         seen_arguments = []
+        seen_kwargs = []
 
         def fake_run(arguments, **kwargs):
             seen_arguments.append(arguments)
+            seen_kwargs.append(kwargs)
             return run_result(updated)
 
         with patch("gwscli_wrapper.writing_docs.document_writer.shutil.which",
@@ -443,6 +445,10 @@ class SavePipelineTests(unittest.TestCase):
             ],
         ):
             session.save()
+
+        self.assertTrue(seen_kwargs)
+        for kwargs in seen_kwargs:
+            self.assertEqual(kwargs["input"], "ALLOW_ONCE\n")
 
         first_batch = [
             json.loads(seen_arguments[0][i + 1])
@@ -989,6 +995,7 @@ class ImageLoaderTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["operation"], "Drive upload")
         self.assertEqual(run.call_args.kwargs["timeout"], 10)
         self.assertEqual(run.call_args.kwargs["executable"], "gwscli")
+        self.assertTrue(run.call_args.kwargs["confirm"])
 
     def test_jpeg_mime(self):
         loader = ImageLoader(10, executable="gwscli")
@@ -1044,6 +1051,7 @@ class ImageIdResolverTests(unittest.TestCase):
                 "reader",
             ],
         )
+        self.assertTrue(run.call_args.kwargs["confirm"])
 
     def test_missing_id_rejected(self):
         with self.assertRaisesRegex(GwscliError, "file id"):
