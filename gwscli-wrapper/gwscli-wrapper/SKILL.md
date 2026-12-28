@@ -221,6 +221,19 @@ print(copied.document_id, copied.view_url)
 
 `DocumentCopier` construction performs no remote call. `copy_file()` invokes `gwscli drive copy_file` with explicit `--fileId`, `--title`, and optional `--parentId`, supplies `ALLOW_ONCE` on stdin for the gwscli confirmation prompt, parses the flat JSON response, and returns an immutable `CopiedDocument(document_id, title, view_url, parent_id)`. Obtain the user's explicit approval before calling it. It never reads a company template map and never starts authentication; authentication failures include instructions to authorize manually in the user's terminal. Consuming skills own template names, IDs, and builder selection.
 
+### Renaming a Drive file
+
+`gwscli_wrapper.drive_ops` also exposes a company-neutral rename operation:
+
+```python
+from gwscli_wrapper.drive_ops import rename_file
+
+renamed = rename_file("FILE_ID", "New Drive file name")
+print(renamed.file_id, renamed.title, renamed.view_url)
+```
+
+`rename_file()` is a remote write. It invokes `gwscli drive update_file` with explicit `--fileId` and `--title`, supplies `ALLOW_ONCE` on stdin for the gwscli confirmation prompt, parses the flat JSON response, and returns an immutable `RenamedFile(file_id, title, view_url, parent_id)`. Obtain the user's explicit approval before calling it. It renames the Drive file name only; it does not edit the document title page or any front matter inside the document. Authentication failures include instructions to authorize manually in the user's terminal, and the operation never starts authentication.
+
 ### Hyperlinks
 
 Hyperlink authoring is split between a base service and the structure that holds the link:
@@ -349,7 +362,7 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 ## Safety and errors
 
 - The read path invokes only read-only Docs and Sheets commands, including `docs read_doc --commentsIncluded` when annotations are requested. It does not reply to, create, or resolve comments or accept or reject suggestions. Do not add update, append, clear, create, share, trash, or other write operations to the reading workflow.
-- The write path performs a remote write only through `document.save()` and only after the user gives explicit confirmation immediately before the write. Treat any other remote write (copy, image upload/share, link re-add, history-row insert) as equally gated and reviewed.
+- The write path performs a remote write only through `document.save()` and only after the user gives explicit confirmation immediately before the write. Treat any other remote write (copy, rename, image upload/share, link re-add, history-row insert) as equally gated and reviewed.
 - For every remote write the wrapper passes `ALLOW_ONCE` on stdin to `gwscli` so non-interactive agent runs do not block on gwscli's human-in-the-loop confirmation prompt. This only satisfies gwscli's transport-level prompt; the user's explicit approval is still required before any write. Read-only calls (`docs read_doc`, `sheets get_*`) never pass confirmation input.
 - The wrapper must never initiate `gwscli auth login`. If authentication is missing or access is denied, stop and ask the user to authorize access in their own terminal.
 - Do not guess missing IDs or response fields. If the CLI is unavailable, the command fails, or the JSON shape is unexpected, return a clear error and do not present partial content as complete.
@@ -360,7 +373,7 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 
 ## Scope and related capabilities
 
-This skill covers plain-content reading, optional read-only comment and suggestion callouts, generic Drive document copying, and the general workflow for regenerating or updating a Google Doc body. Comment writing, thread resolution, and suggestion acceptance are out of scope. Company-specific report structure, templates, presentation profiles, and builder selection are consumed from a separate skill (for Alnicko reports, `google-docs-report` and the `alnicko_reports` package), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`) and `gwscli_wrapper.drive_ops` (`DocumentCopier`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells. It can apply optional block-level fonts, sizes, colors, paragraph spacing and indentation, list presets, and table formatting through `gwscli_wrapper.styles`, including headerless tables and first-column text styles; defaults stay unchanged, and explicit `TextStyle(italic=False)` or caption styles can override the default caption italics. The Markdown read path ignores link styles, so links do not round-trip through Markdown; use `extract_document_links`, `parse_document_links`, or `read_document_raw` for structured link and raw Docs JSON reads.
+This skill covers plain-content reading, optional read-only comment and suggestion callouts, generic Drive document copying and renaming, and the general workflow for regenerating or updating a Google Doc body. Comment writing, thread resolution, and suggestion acceptance are out of scope. Company-specific report structure, templates, presentation profiles, and builder selection are consumed from a separate skill (for Alnicko reports, `google-docs-report` and the `alnicko_reports` package), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`) and `gwscli_wrapper.drive_ops` (`DocumentCopier`, `rename_file`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells. It can apply optional block-level fonts, sizes, colors, paragraph spacing and indentation, list presets, and table formatting through `gwscli_wrapper.styles`, including headerless tables and first-column text styles; defaults stay unchanged, and explicit `TextStyle(italic=False)` or caption styles can override the default caption italics. The Markdown read path ignores link styles, so links do not round-trip through Markdown; use `extract_document_links`, `parse_document_links`, or `read_document_raw` for structured link and raw Docs JSON reads.
 
 ## Extending the wrapper
 
