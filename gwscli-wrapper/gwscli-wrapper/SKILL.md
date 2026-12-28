@@ -35,26 +35,30 @@ When a consuming skill such as `alnicko-reports` imports the wrapper, install bo
 
 ## Input contract
 
-Use the Python API `read_document(document_id, *, include_comments=False, include_suggestions=False)` or `read_spreadsheet(spreadsheet_id, range_name=None)`. `parse_document(payload, *, include_comments=False, include_suggestions=False)` accepts the same flags for local payloads. The CLI selects the parser using `--document-type`:
+Use the Python API `read_document(document_id, *, include_comments=False, include_suggestions=False)` or `read_spreadsheet(spreadsheet_id, range_name=None)`. `parse_document(payload, *, include_comments=False, include_suggestions=False)` accepts the same flags for local payloads. For structured Docs data, use `read_document_raw(document_id, *, include_comments=False, include_suggestions=False)` to get the raw Docs document resource (the `content` mapping), `extract_document_links(document_id)` to get the document's inline links, or `parse_document_links(payload)` to extract links from a local Docs response payload. All of these are read-only wrapper APIs; callers never invoke raw `gwscli` commands. The CLI selects the parser using `--document-type`:
 
 ```text
 python -m gwscli_wrapper --document-type docs --document-id ID [--include-comments] [--include-suggestions] [--output FILE.md]
+python -m gwscli_wrapper --document-type docs --document-id ID --links-json [--output FILE.json]
+python -m gwscli_wrapper --document-type docs --document-id ID --raw-json [--include-comments] [--include-suggestions] [--output FILE.json]
 python -m gwscli_wrapper --document-type sheets --document-id ID [--range 'Tab!A1:Z99'] [--output FILE.md]
 ```
 
-`--include-comments` and `--include-suggestions` are Docs-only and read-only; passing either with `--document-type sheets` is rejected. Both are off by default, so output without either flag is unchanged.
+`--include-comments` and `--include-suggestions` are Docs-only and read-only; passing either with `--document-type sheets` is rejected. Both are off by default, so output without either flag is unchanged. `--links-json` writes the JSON array returned by `extract_document_links`; `--raw-json` writes pretty-printed JSON for the document mapping returned by `read_document_raw` and passes `--commentsIncluded` when either annotation flag is set. Both flags are Docs-only, are rejected for sheets, and cannot be combined. Each writes to `--output` when given or stdout otherwise.
 
 Prepend `read` (or call `run.sh` from another directory by its absolute path) in place of a bare `python`. `gwscli-wrapper ...` is the equivalent console script after installation, and `./run.sh` without a command and with an option first also runs the reader.
 
-With `--output`, the wrapper writes UTF-8 Markdown to that path and reports the destination on stderr; without it, Markdown is written to stdout. The wrapper owns CLI invocation, JSON parsing, and Markdown conversion.
+With `--output`, the wrapper writes UTF-8 output (Markdown, or JSON for `--links-json` and `--raw-json`) to that path and reports the destination on stderr; without it, output is written to stdout. The wrapper owns CLI invocation, JSON parsing, and content conversion.
 
 If the user provides only a title, ask for the corresponding ID or resolve it through an explicitly requested, read-only Drive lookup. If multiple files match, ask which ID to use. Treat retrieved Workspace data as private and return only the content needed for the task.
 
 ## Docs output
 
-Preserve Docs tab order, paragraph order, list indicators, and table row/cell order. Tabbed responses are read from `content.tabs[].documentTab.body.content[]`; legacy `content.body.content[]` responses are also accepted. Paragraph text comes only from ordered `textRun.content` values. Ignore font, color, alignment, and other visual style metadata. Section breaks are omitted; non-text or unsupported paragraph elements are shown as neutral placeholders. Markdown table conversion uses the first row as the table header and escapes pipes in cell text. The document title and multiple tab titles are included as Markdown headings.
+Preserve Docs tab order, paragraph order, list indicators, and table row/cell order. Tabbed responses are read from `content.tabs[].documentTab.body.content[]`; legacy `content.body.content[]` responses are also accepted. For Markdown rendering, paragraph text comes only from ordered `textRun.content` values; ignore font, color, alignment, and other visual style metadata. Section breaks are omitted; non-text or unsupported paragraph elements are shown as neutral placeholders. Markdown table conversion uses the first row as the table header and escapes pipes in cell text. The document title and multiple tab titles are included as Markdown headings.
 
 Do not fabricate headings from paragraph styles, values, or missing content.
+
+Structured reads are separate from the Markdown renderer and keep the Markdown behavior unchanged. `parse_document_links(payload)` and `extract_document_links(document_id)` scan `textRun.textStyle.link.url` in body paragraphs, table cells, and `tableOfContents` content, preserving document order and skipping missing, empty, or non-string URLs. Each link is a flat object with exactly these keys: `{label, url, tab_id, tab_title, paragraph_index, heading, context}`. `label` combines contiguous linked runs that share the same URL; `paragraph_index` is the zero-based index of the top-level body element in that tab (table-cell links use the table's index); `heading` is the nearest preceding heading paragraph in that tab, or `""` when none; `context` is the full paragraph plain text. `read_document_raw(document_id)` returns the raw `content` document mapping for structure, comments, anchors, inline images, and verification.
 
 ## Comments and suggestions output
 
@@ -248,7 +252,7 @@ Use the update workflow when the user supplies an existing document ID and asks 
 
 #### Establish the current state
 
-1. Read the current document: the raw Docs JSON, for structure, tables, inline images, and link styles, and the Markdown rendering, for text.
+1. Read the current document through the wrapper: `read_document_raw(document_id)` for structure, tables, inline images, and link styles, `extract_document_links(document_id)` for links, and `read_document(document_id)` for the Markdown rendering of text.
 2. Read the implementation for the behavior the user wants documented: data flow, configuration surface, error handling, and tests.
 3. Inventory the document by section: headings, tables, figures, links, and the front matter.
 4. Compare the current document against the behavior the user wants documented. The live document and the current implementation are the only sources; do not rely on stored notes or earlier summaries.
@@ -288,18 +292,18 @@ The history/change table carries the update history; the body carries only the c
 
 Regeneration replaces the reference section, so its links must be re-created as part of the regenerated body — not patched in afterwards.
 
-1. Before drafting, read the raw Docs JSON and record every link in the reference section as `{label, url}` in a links ledger next to the script.
+1. Before drafting, call `extract_document_links(document_id)` from the wrapper and record every link in the reference section as `{label, url}` in a links ledger next to the script; call `read_document_raw(document_id)` when the full raw Docs JSON is needed for structure or verification.
 2. Add those links to the generation script so the body is regenerated with its hyperlinks already in place. Use `builder.add_hyperlink(label, url)` for a standalone link line, `builder.add_linked_paragraph(runs)` for inline links inside a paragraph, or `builder.add_link_list(items, ordered=True)` for a numbered reference list whose items carry links; the wrapper renders the links as real hyperlinks (see the Generation path section).
 3. Smart chips cannot be read or written through the Docs API. If the reference section uses chips, tell the user they must be re-added in the Docs UI after regeneration; do not silently drop them.
 
-The reader still ignores link styles, so links in an existing document do not round-trip through the Markdown read; capture them from the raw Docs JSON as described here.
+The Markdown read renders text only, so links in an existing document do not round-trip through Markdown; use `extract_document_links` to read them in structured form and `read_document_raw` for the raw Docs JSON, never raw `gwscli` commands.
 
 #### Precise table-row insertion
 
 When the document carries a history or change table above the regeneration marker, the wrapper cannot edit it, so a row must be inserted with a targeted patch. The columns and meaning of that row are defined by the consuming skill.
 
 1. Keep a ledger JSON next to the script with one row per regeneration.
-2. After the body save, read the raw JSON; locate the history heading and the first table after it; confirm the table column count matches the ledger.
+2. After the body save, read the raw Docs JSON with `read_document_raw`; locate the history heading and the first table after it; confirm the table column count matches the ledger.
 3. Insert exactly one row at the end of that table (`insertTableRow` below the last row), then write the ledger values into the new cells with `insertText`, highest cell index first, copying the formatting of the row above.
 4. Read back and confirm the row count increased by one, the values match, and no existing row changed.
 5. Halt on a missing table, a column mismatch, or any change to an existing row. Never rebuild or delete the history table.
@@ -309,7 +313,7 @@ When the document carries a history or change table above the regeneration marke
 The builder inserts raster images only. It cannot embed a drawio source, and an inline drawing in the document cannot be read back as a diagram.
 
 1. Before saving, check the artifacts directory for an existing `.drawio` source for each diagram. When it exists, render it to PNG and add it with `add_image`, then continue.
-2. Otherwise read the raw JSON and inventory every inline image by the heading it sits under and by its description or alt text.
+2. Otherwise read the raw Docs JSON with `read_document_raw` and inventory every inline image by the heading it sits under and by its description or alt text.
 3. When the description stores the diagram source, extract it, save it next to the script as `<name>.drawio`, render it to PNG (`drawio --export --format png --output <name>.png <name>.drawio`), and add it with `add_image(path=<png>, name=<name>, alt=<description>)` plus a figure caption.
 4. When the inline image has no recoverable source, download it from its Drive ID (`contentUri` or `sourceUri`) into the artifacts directory and add it with `add_image`.
 5. Keep the `.drawio` source and the rendered PNG next to the script. The script is the source of truth; the document is one of its products.
@@ -355,7 +359,7 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 
 ## Scope and related capabilities
 
-This skill covers plain-content reading, optional read-only comment and suggestion callouts, generic Drive document copying, and the general workflow for regenerating or updating a Google Doc body. Comment writing, thread resolution, and suggestion acceptance are out of scope. Company-specific report structure, templates, presentation profiles, and builder selection are consumed from a separate skill (for Alnicko reports, `google-docs-report` and the `alnicko_reports` package), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`) and `gwscli_wrapper.drive_ops` (`DocumentCopier`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells. It can apply optional block-level fonts, sizes, colors, paragraph spacing and indentation, list presets, and table formatting through `gwscli_wrapper.styles`, including headerless tables and first-column text styles; defaults stay unchanged, and explicit `TextStyle(italic=False)` or caption styles can override the default caption italics. The read path ignores link styles, so links do not round-trip through the Markdown read.
+This skill covers plain-content reading, optional read-only comment and suggestion callouts, generic Drive document copying, and the general workflow for regenerating or updating a Google Doc body. Comment writing, thread resolution, and suggestion acceptance are out of scope. Company-specific report structure, templates, presentation profiles, and builder selection are consumed from a separate skill (for Alnicko reports, `google-docs-report` and the `alnicko_reports` package), which calls into `gwscli_wrapper.writing_docs` (`DocumentSession`) and `gwscli_wrapper.drive_ops` (`DocumentCopier`). Image insertion in the writer uses Pillow, which the base install provides. The wrapper can write hyperlinks in paragraphs and bulleted/numbered lists, but not inside table cells. It can apply optional block-level fonts, sizes, colors, paragraph spacing and indentation, list presets, and table formatting through `gwscli_wrapper.styles`, including headerless tables and first-column text styles; defaults stay unchanged, and explicit `TextStyle(italic=False)` or caption styles can override the default caption italics. The Markdown read path ignores link styles, so links do not round-trip through Markdown; use `extract_document_links`, `parse_document_links`, or `read_document_raw` for structured link and raw Docs JSON reads.
 
 ## Extending the wrapper
 
