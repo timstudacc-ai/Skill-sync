@@ -3,6 +3,7 @@
 from .document_writer import (
     DocumentSession,
     _fetch_resource,
+    _orphaned_comments,
     _resolve_regen_point,
     _resolve_tab_resource,
     main,
@@ -11,6 +12,7 @@ from .document_writer import (
 __all__ = [
     "DocumentSession",
     "_fetch_resource",
+    "_orphaned_comments",
     "_resolve_regen_point",
     "_resolve_tab_resource",
     "main",

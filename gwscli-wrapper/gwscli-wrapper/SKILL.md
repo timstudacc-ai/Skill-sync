@@ -311,6 +311,14 @@ Regeneration replaces the reference section, so its links must be re-created as 
 
 The Markdown read renders text only, so links in an existing document do not round-trip through Markdown; use `extract_document_links` to read them in structured form and `read_document_raw` for the raw Docs JSON, never raw `gwscli` commands.
 
+#### Reviewer comments (known limitation)
+
+Body regeneration deletes and recreates everything from the regeneration marker onward, so reviewer comments anchored in the regenerated body lose their inline anchors and move to `## Comments and suggestions outside the rendered text`. Comments anchored only in the preserved front matter keep their anchors.
+
+1. Before `save()`, read the document with `read_document_raw(document_id, include_comments=True)` or `read_document(document_id, include_comments=True)`. Warn the user in the draft review that body regeneration will orphan body-anchored comments, and include every affected comment's author, status, comment text, and quoted text in the discrepancy/change artifact for reviewer follow-up.
+2. Existing comment anchors cannot be preserved or re-anchored through the Docs or Drive APIs. The Docs API has no operation to update or re-anchor an existing comment thread, and `insertComment` creates a new comment authored by the authenticated user, not the original reviewer. Manual re-anchoring by the reviewer in Google Docs is the fallback; never claim to have moved or re-anchored a reviewer's comment.
+3. After `save()`, inspect `save()["orphaned_comments"]` and the `comments_anchored` check from `document.verify()`. Report every orphaned comment (author, comment text, and quoted text) to the user, include `save()["comment_warning"]` when present, and tell the user to re-anchor those comments manually in Google Docs. A false `comments_anchored` check is expected when body comments were orphaned; report it as a known limitation, not a regeneration failure.
+
 #### Precise table-row insertion
 
 When the document carries a history or change table above the regeneration marker, the wrapper cannot edit it, so a row must be inserted with a targeted patch. The columns and meaning of that row are defined by the consuming skill.
@@ -354,9 +362,9 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 2. Read the live document; capture links and diagrams.
 3. Write the discrepancy report; run the interview gate; stop for answers.
 4. Rewrite the generation script body; run the `no-ai-slop` pass; check self-containment.
-5. Run the draft review; obtain explicit approval.
+5. Run the draft review, including the body-anchored comment warning; obtain explicit approval.
 6. Run the wrapper writer and save.
-7. Restore or re-add links; insert the history row; run `document.verify()` and the read-back checks for links, history row, images, and headings.
+7. Restore or re-add links; insert the history row; run `document.verify()` and the read-back checks for links, history row, images, headings, and `comments_anchored`. Report `save()["orphaned_comments"]` and any `comment_warning`, and tell the user to re-anchor orphaned comments manually in Google Docs.
 8. Deliver the document URL, the discrepancy report, and the change summary.
 
 ## Safety and errors
