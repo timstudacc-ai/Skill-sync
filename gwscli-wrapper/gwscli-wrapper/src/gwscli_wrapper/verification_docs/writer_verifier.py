@@ -26,6 +26,7 @@ class DocumentVerifier:
 
     def run(self) -> dict[str, bool]:
         from ..writing_docs import (
+            _content_drift,
             _fetch_resource,
             _orphaned_comments,
             _resolve_regen_point,
@@ -310,6 +311,17 @@ class DocumentVerifier:
             checks["links_ok"] = all(url in found_urls for url in expected_urls)
         else:
             checks["links_ok"] = True
+
+        try:
+            drift = _content_drift(
+                dict(current),
+                session.tab_id,
+                session.start_marker,
+                session.blocks,
+            )
+            checks["content_matches_script"] = not drift
+        except GwscliError:
+            checks["content_matches_script"] = False
 
         session.orphaned_comments = _orphaned_comments(
             dict(current), session.tab_id, session.tracked_comments

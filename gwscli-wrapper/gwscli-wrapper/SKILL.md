@@ -341,6 +341,16 @@ The builder inserts raster images only. It cannot embed a drawio source, and an 
 6. When a diagram exists in the document but cannot be recovered, halt and ask the user to export it. Never replace a diagram with a text placeholder and never drop it silently.
 7. Verify the image count after save. A missing or extra image is a failed update.
 
+#### Pre-update drift check (mandatory)
+
+After building the script blocks and before the draft review or any save:
+
+1. Call `document.drift_report()` (or compare the live body against the script content with the same comparison). It reads the live document only and returns a unified diff between the live body from the regeneration point onward and the script blocks; an empty list means they match.
+2. Report every difference to the user so the user can verify whether the live document contains manual edits absent from the script or the script is stale. Do not overwrite the live document until the user resolves or explicitly confirms the differences.
+3. Re-run the check after any script edit and include its result in the draft review.
+
+The same comparison runs after save as `content_matches_script` in `document.verify()`; report any remaining differences to the user. This applies to both pre-update drift and post-update verification.
+
 #### Draft review gate
 
 Present in the chat, before any write:
@@ -349,6 +359,7 @@ Present in the chat, before any write:
 2. The change summary.
 3. The planned history table row.
 4. The link list and the diagram list.
+5. The pre-update drift report (or confirmation that live content matches the script).
 
 Wait for explicit approval. If the user edits the text, revise the draft and show the affected sections again; approval does not carry over to a revision the user has not seen.
 
@@ -362,10 +373,11 @@ Wait for explicit approval. If the user edits the text, revise the draft and sho
 2. Read the live document; capture links and diagrams.
 3. Write the discrepancy report; run the interview gate; stop for answers.
 4. Rewrite the generation script body; run the `no-ai-slop` pass; check self-containment.
-5. Run the draft review, including the body-anchored comment warning; obtain explicit approval.
-6. Run the wrapper writer and save.
-7. Restore or re-add links; insert the history row; run `document.verify()` and the read-back checks for links, history row, images, headings, and `comments_anchored`. Report `save()["orphaned_comments"]` and any `comment_warning`, and tell the user to re-anchor orphaned comments manually in Google Docs.
-8. Deliver the document URL, the discrepancy report, and the change summary.
+5. Run the mandatory pre-update drift check: call `document.drift_report()`, report every difference between the live document and the script content to the user, and wait for the user to resolve or confirm them before drafting approval or saving.
+6. Run the draft review, including the body-anchored comment warning, the pre-update drift report, and the change summary; obtain explicit approval.
+7. Run the wrapper writer and save.
+8. Restore or re-add links; insert the history row; run `document.verify()` and the read-back checks for links, history row, images, headings, `comments_anchored`, and `content_matches_script`. Report any remaining differences between live content and script content, `save()["orphaned_comments"]`, and any `comment_warning`, and tell the user to re-anchor orphaned comments manually in Google Docs.
+9. Deliver the document URL, the discrepancy report, and the change summary.
 
 ## Safety and errors
 

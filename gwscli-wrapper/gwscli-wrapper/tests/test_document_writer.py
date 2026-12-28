@@ -2013,5 +2013,120 @@ class CommentAnchorPreservationTests(unittest.TestCase):
         self.assertIn("--commentsIncluded", comments_args)
 
 
+class ContentDriftTests(unittest.TestCase):
+    def _full_elements(self, *, heading_text="1 Intro", body_text="Body"):
+        title = _paragraph("Corporate title", start=1, style="TITLE")
+        heading = _paragraph(
+            heading_text, start=title["endIndex"], style="HEADING_1"
+        )
+        body = _paragraph(body_text, start=heading["endIndex"])
+        caption = _paragraph(
+            "Table 1 - Caption", start=body["endIndex"]
+        )
+        item = _paragraph("One", start=caption["endIndex"])
+        item["paragraph"]["bullet"] = {"listId": "kix.x", "nestingLevel": 0}
+        table = _table_element(
+            item["endIndex"], [["H1", "H2"], ["a", "b"]]
+        )
+        tail = {
+            "startIndex": table["endIndex"],
+            "endIndex": table["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        return [title, heading, body, caption, item, table, tail]
+
+    def _drift(self, session, elements):
+        with patch(
+            "gwscli_wrapper.writing_docs.document_writer._fetch_resource",
+            return_value=payload_with(elements),
+        ):
+            return session.drift_report()
+
+    def _verify(self, session, elements):
+        with patch(
+            "gwscli_wrapper.writing_docs._fetch_resource",
+            return_value=payload_with(elements, "r2"),
+        ):
+            return session.verify()
+
+    def test_matching_live_body_and_blocks_have_no_drift(self):
+        elements = self._full_elements()
+        session, _ = open_session(elements)
+        session.builder.add_heading("1 Intro", level=1)
+        session.builder.add_paragraph("Body")
+        session.builder.add_table_caption("Table 1", "Caption")
+        session.builder.add_bullet_list(["One"])
+        session.builder.add_table(["H1", "H2"], [["a", "b"]])
+
+        self.assertEqual(self._drift(session, elements), [])
+        checks = self._verify(session, elements)
+        self.assertTrue(checks["content_matches_script"])
+
+    def test_manual_edit_reported_in_drift_diff(self):
+        elements, title, heading, _old_body = base_elements()
+        live_body = _paragraph(
+            "Manual live text", start=heading["endIndex"]
+        )
+        tail = {
+            "startIndex": live_body["endIndex"],
+            "endIndex": live_body["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        elements = [title, heading, live_body, tail]
+        session, _ = open_session(elements)
+        session.builder.add_heading("1 Introduction", level=1)
+        session.builder.add_paragraph("Script text")
+
+        diff = self._drift(session, elements)
+        self.assertTrue(diff)
+        self.assertIn("--- live document", diff)
+        self.assertIn("+++ script content", diff)
+        self.assertTrue(any(line == "-Manual live text" for line in diff))
+        self.assertTrue(any(line == "+Script text" for line in diff))
+        checks = self._verify(session, elements)
+        self.assertFalse(checks["content_matches_script"])
+
+    def test_missing_expected_content_reported_for_headings_lists_tables(self):
+        elements, title, heading, old_body = base_elements()
+        tail = {
+            "startIndex": old_body["endIndex"],
+            "endIndex": old_body["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        elements = [title, heading, old_body, tail]
+        session, _ = open_session(elements)
+        session.builder.add_heading("1 Introduction", level=2)
+        session.builder.add_paragraph("Old generated text")
+        session.builder.add_bullet_list(["One"])
+        session.builder.add_table(["H1", "H2"], [["a", "b"]])
+
+        diff = self._drift(session, elements)
+        self.assertTrue(diff)
+        self.assertIn("-# 1 Introduction", diff)
+        self.assertIn("+## 1 Introduction", diff)
+        self.assertIn("+- One", diff)
+        self.assertIn("+| H1 | H2 |", diff)
+        self.assertIn("+| a | b |", diff)
+        checks = self._verify(session, elements)
+        self.assertFalse(checks["content_matches_script"])
+
+    def test_drift_report_is_read_only(self):
+        elements, *_ = base_elements()
+        session, _ = open_session(elements)
+        session.builder.add_heading("1 Introduction", level=1)
+        session.builder.add_paragraph("Old generated text")
+
+        with patch(
+            "gwscli_wrapper.writing_docs.document_writer._fetch_resource",
+            return_value=payload_with(elements),
+        ) as fetch, patch(
+            "gwscli_wrapper.writing_docs.document_writer.subprocess.run"
+        ) as run:
+            report = session.drift_report()
+
+        self.assertEqual(report, [])
+        fetch.assert_called_once()
+        run.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
