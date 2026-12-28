@@ -352,16 +352,41 @@ class SuggestionRenderingTests(unittest.TestCase):
 
 
 class AnnotationValidationTests(unittest.TestCase):
-    def test_missing_comments_with_flag_raises(self):
+    def test_missing_comments_with_flag_renders_no_callouts(self):
         data = payload([paragraph("Body", 1, 6)])
 
-        with self.assertRaisesRegex(GwscliError, "did not include comments"):
+        markdown = parse_document(data, include_comments=True)
+
+        self.assertEqual(markdown, "# Document\n\nBody")
+
+    def test_missing_suggestions_with_flag_renders_no_callouts(self):
+        data = payload([paragraph("Body", 1, 6)])
+
+        markdown = parse_document(data, include_suggestions=True)
+
+        self.assertEqual(markdown, "# Document\n\nBody")
+
+    def test_missing_both_arrays_with_both_flags_renders_no_callouts(self):
+        data = payload([paragraph("Body", 1, 6)])
+
+        markdown = parse_document(
+            data, include_comments=True, include_suggestions=True
+        )
+
+        self.assertEqual(markdown, "# Document\n\nBody")
+
+    def test_malformed_comments_array_with_flag_raises(self):
+        data = payload([paragraph("Body", 1, 6)], comments={"bad": True})
+
+        with self.assertRaisesRegex(GwscliError, "comments must be an array"):
             parse_document(data, include_comments=True)
 
-    def test_missing_suggestions_with_flag_raises(self):
-        data = payload([paragraph("Body", 1, 6)])
+    def test_malformed_suggestions_array_with_flag_raises(self):
+        data = payload(
+            [paragraph("Body", 1, 6)], suggestions="not-a-list"
+        )
 
-        with self.assertRaisesRegex(GwscliError, "did not include suggestions"):
+        with self.assertRaisesRegex(GwscliError, "suggestions must be an array"):
             parse_document(data, include_suggestions=True)
 
     def test_comments_ignored_when_flag_is_off(self):
