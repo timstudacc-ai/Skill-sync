@@ -2,6 +2,7 @@
 
 from .document_writer import (
     DocumentSession,
+    _content_drift,
     _fetch_resource,
     _orphaned_comments,
     _resolve_regen_point,
@@ -11,6 +12,7 @@ from .document_writer import (
 
 __all__ = [
     "DocumentSession",
+    "_content_drift",
     "_fetch_resource",
     "_orphaned_comments",
     "_resolve_regen_point",

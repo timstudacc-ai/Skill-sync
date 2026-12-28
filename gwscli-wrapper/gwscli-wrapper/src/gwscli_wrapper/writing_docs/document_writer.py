@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import difflib
 import importlib.util
 import json
 import shutil
@@ -43,6 +44,8 @@ from ..reading_docs.annotations import (
 from ..reading_docs.common import GwscliError, run_gwscli_json
 from ..verification_docs.writer_verifier import DocumentVerifier
 from ..writer_common import (
+    _caption_full_text,
+    _hyperlink_runs_text,
     _paragraph_text,
     _segment_end,
 )
@@ -266,6 +269,22 @@ class DocumentSession:
 
     def verify(self) -> dict[str, bool]:
         return DocumentVerifier(self).run()
+
+    def drift_report(self) -> list[str]:
+        payload = _fetch_resource(
+            self.document_id,
+            timeout=self.timeout,
+            executable=self.executable,
+        )
+        if isinstance(payload, Mapping) and payload.get("isError"):
+            raise GwscliError(f"gwscli Docs read reported an error: {payload!r}.")
+        if not isinstance(payload, Mapping) or not isinstance(
+            payload.get("content"), Mapping
+        ):
+            raise GwscliError("Unexpected Docs response: missing object at 'content'.")
+        return _content_drift(
+            payload["content"], self.tab_id, self.start_marker, self.blocks
+        )
 
 
 def _tracked_body_comments(
@@ -503,6 +522,140 @@ def _resolve_regen_point(
     raise GwscliError(
         "No top-level HEADING_1 paragraph found; pass start_marker explicitly."
     )
+
+
+def _content_drift(
+    resource: Mapping[str, Any],
+    tab_id: str | None,
+    start_marker: str | None,
+    blocks: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    _resolved_id, document_tab = _resolve_tab_resource(resource, tab_id)
+    body = document_tab.get("body")
+    elements = body.get("content") if isinstance(body, Mapping) else None
+    if not isinstance(elements, list):
+        raise GwscliError("Unexpected Docs response: body content is missing.")
+    pos, _start = _resolve_regen_point(elements, start_marker)
+    live_lines = _live_content_lines(elements[pos:])
+    script_lines = _block_content_lines(blocks)
+    return list(
+        difflib.unified_diff(
+            live_lines,
+            script_lines,
+            fromfile="live document",
+            tofile="script content",
+            lineterm="",
+        )
+    )
+
+
+def _heading_level(named: Any) -> int | None:
+    if isinstance(named, str) and named.startswith("HEADING_"):
+        try:
+            level = int(named.split("_", 1)[1])
+        except (IndexError, ValueError):
+            return None
+        if 1 <= level <= 6:
+            return level
+    return None
+
+
+def _table_row_line(cells: Sequence[str]) -> str:
+    return "| " + " | ".join(cells) + " |"
+
+
+def _cell_text(cell: Any) -> str:
+    if not isinstance(cell, Mapping):
+        return ""
+    parts: list[str] = []
+    for item in cell.get("content", []) or []:
+        if not isinstance(item, Mapping):
+            continue
+        paragraph = item.get("paragraph")
+        if isinstance(paragraph, Mapping):
+            text = _paragraph_text(paragraph).rstrip("\n")
+            if text:
+                parts.append(text)
+    return " ".join(parts)
+
+
+def _live_content_lines(elements: Sequence[Any]) -> list[str]:
+    lines: list[str] = []
+    for element in elements:
+        if not isinstance(element, Mapping):
+            continue
+        if "sectionBreak" in element:
+            continue
+        paragraph = element.get("paragraph")
+        if isinstance(paragraph, Mapping):
+            text = _paragraph_text(paragraph).rstrip("\n")
+            if not text.strip():
+                continue
+            if "bullet" in paragraph:
+                lines.append(f"- {text}")
+                continue
+            style = paragraph.get("paragraphStyle")
+            named = style.get("namedStyleType") if isinstance(style, Mapping) else None
+            level = _heading_level(named)
+            if level is not None:
+                lines.append(f"{'#' * level} {text}")
+            else:
+                lines.append(text)
+            continue
+        table = element.get("table")
+        if isinstance(table, Mapping):
+            rows = table.get("tableRows")
+            if isinstance(rows, list):
+                for row in rows:
+                    if not isinstance(row, Mapping):
+                        continue
+                    cells = [
+                        _cell_text(cell)
+                        for cell in row.get("tableCells", []) or []
+                    ]
+                    lines.append(_table_row_line(cells))
+    return lines
+
+
+def _block_content_lines(blocks: Sequence[Mapping[str, Any]]) -> list[str]:
+    lines: list[str] = []
+    for block in blocks:
+        if not isinstance(block, Mapping):
+            continue
+        kind = block.get("type")
+        if kind == "heading":
+            level = block.get("level", 1)
+            prefix = "#" * level if isinstance(level, int) and 1 <= level <= 6 else "#"
+            lines.append(f"{prefix} {block.get('text', '')}")
+        elif kind == "paragraph":
+            lines.append(str(block.get("text", "")))
+        elif kind == "hyperlink_paragraph":
+            lines.append(_hyperlink_runs_text(block.get("runs")))
+        elif kind in ("bullet_list", "numbered_list"):
+            for item in block.get("items", []) or []:
+                if not isinstance(item, Mapping):
+                    continue
+                text = str(item.get("text", "")) + str(item.get("suffix") or "")
+                lines.append(f"- {text}")
+        elif kind == "hyperlink_list":
+            for item in block.get("items", []) or []:
+                if not isinstance(item, Mapping):
+                    continue
+                lines.append(f"- {_hyperlink_runs_text(item.get('runs'))}")
+        elif kind in ("table_caption", "figure_caption"):
+            lines.append(_caption_full_text(block))
+        elif kind == "table":
+            rows: list[Sequence[Any]] = []
+            headers = block.get("headers")
+            if isinstance(headers, (list, tuple)):
+                rows.append(headers)
+            body_rows = block.get("rows")
+            if isinstance(body_rows, (list, tuple)):
+                rows.extend(body_rows)
+            for row in rows:
+                if isinstance(row, (list, tuple)):
+                    lines.append(_table_row_line([str(cell) for cell in row]))
+    return lines
 
 
 def _usable_width(document_tab: Mapping[str, Any]) -> float | None:
