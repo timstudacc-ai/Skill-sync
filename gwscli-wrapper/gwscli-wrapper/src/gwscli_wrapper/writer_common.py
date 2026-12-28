@@ -69,6 +69,55 @@ def _strip_indices(node: Any) -> Any:
     return node
 
 
+def _resolve_tab_resource(
+    resource: Mapping[str, Any], tab_id: str | None
+) -> tuple[str | None, Mapping[str, Any]]:
+    tabs = resource.get("tabs")
+    if isinstance(tabs, list) and tabs:
+        usable: list[tuple[str | None, Mapping[str, Any]]] = []
+        for tab in tabs:
+            if not isinstance(tab, Mapping):
+                raise GwscliError(
+                    "Unexpected Docs response: each tab must be an object."
+                )
+            props = tab.get("tabProperties", {})
+            if not isinstance(props, Mapping):
+                props = {}
+            candidate_id = props.get("tabId")
+            if candidate_id is not None and not isinstance(candidate_id, str):
+                candidate_id = None
+            document_tab = tab.get("documentTab")
+            if not isinstance(document_tab, Mapping):
+                continue
+            body = document_tab.get("body")
+            if not isinstance(body, Mapping) or not isinstance(
+                body.get("content"), list
+            ):
+                continue
+            usable.append((candidate_id, document_tab))
+        if tab_id is not None:
+            for candidate_id, document_tab in usable:
+                if candidate_id == tab_id:
+                    return candidate_id, document_tab
+            raise GwscliError("Requested tab_id was not found in the document.")
+        if len(usable) == 1:
+            return usable[0]
+        raise GwscliError("Document has multiple tabs; pass an explicit tab_id.")
+    body = resource.get("body")
+    if not isinstance(body, Mapping) or not isinstance(body.get("content"), list):
+        raise GwscliError(
+            "Unexpected Docs response: missing tabs and legacy 'body.content'."
+        )
+    if tab_id is not None:
+        raise GwscliError("tab_id was supplied but the document has no tabs.")
+    pseudo_tab = {
+        "body": body,
+        "documentStyle": resource.get("documentStyle", {}),
+        "inlineObjects": resource.get("inlineObjects", {}),
+    }
+    return None, pseudo_tab
+
+
 def _require_session(document: Any) -> Any:
     """Return the session or raise; deferred import avoids a cycle."""
     from .writing_docs import DocumentSession
@@ -149,6 +198,7 @@ __all__ = [
     "_hyperlink_runs_text",
     "_paragraph_text",
     "_require_session",
+    "_resolve_tab_resource",
     "_segment_end",
     "_strip_indices",
     "_tab_kwargs",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import sys
 from typing import TYPE_CHECKING, Any
 from collections.abc import Mapping
 
@@ -12,7 +13,9 @@ from ..writer_common import (
     _block_paragraph_specs,
     _caption_full_text,
     _paragraph_text,
+    _resolve_tab_resource,
 )
+from .orphaned_comment_tracker import OrphanedCommentTracker
 
 if TYPE_CHECKING:
     from ..writing_docs import DocumentSession
@@ -23,14 +26,12 @@ class DocumentVerifier:
 
     def __init__(self, session: DocumentSession) -> None:
         self._session = session
+        self._orphaned_comment_tracker = session.orphaned_comment_tracker
 
     def run(self) -> dict[str, bool]:
         from ..writing_docs import (
-            _content_drift,
             _fetch_resource,
-            _orphaned_comments,
             _resolve_regen_point,
-            _resolve_tab_resource,
         )
 
         session = self._session
@@ -312,21 +313,13 @@ class DocumentVerifier:
         else:
             checks["links_ok"] = True
 
-        try:
-            drift = _content_drift(
-                dict(current),
-                session.tab_id,
-                session.start_marker,
-                session.blocks,
-            )
-            checks["content_matches_script"] = not drift
-        except GwscliError:
-            checks["content_matches_script"] = False
-
-        session.orphaned_comments = _orphaned_comments(
-            dict(current), session.tab_id, session.tracked_comments
+        orphaned = self._orphaned_comment_tracker.detect_orphaned(
+            dict(current), session.tab_id
         )
-        checks["comments_anchored"] = not session.orphaned_comments
+        checks["comments_anchored"] = not orphaned
+        warning = self._orphaned_comment_tracker.warning_message()
+        if warning is not None:
+            print(warning, file=sys.stderr)
         session.last_snapshot = copy.deepcopy(dict(current))
         return checks
 

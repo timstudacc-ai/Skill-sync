@@ -9,11 +9,8 @@ from unittest.mock import patch
 
 from gwscli_wrapper import (
     GwscliError,
-    extract_document_links,
     parse_document,
-    parse_document_links,
     read_document,
-    read_document_raw,
 )
 from gwscli_wrapper.__main__ import main
 from gwscli_wrapper.reading_docs.common import run_gwscli_json
@@ -318,48 +315,23 @@ def link_run_paragraph():
     )
 
 
-class ParseDocumentLinksTests(unittest.TestCase):
-    def test_extracts_paragraph_links_with_split_runs_and_heading(self):
-        links = parse_document_links(paragraph_links_response())
+class ParseDocumentLinkRenderingTests(unittest.TestCase):
+    def test_renders_paragraph_links_inline_and_combines_runs(self):
+        markdown = parse_document(paragraph_links_response())
 
-        self.assertEqual(
-            links,
-            [
-                {
-                    "label": "Example site",
-                    "url": "https://example.test/a",
-                    "tab_id": "t.0",
-                    "tab_title": "Main",
-                    "paragraph_index": 1,
-                    "heading": "References",
-                    "context": "See Example site, Other",
-                },
-                {
-                    "label": "Other",
-                    "url": "https://example.test/b",
-                    "tab_id": "t.0",
-                    "tab_title": "Main",
-                    "paragraph_index": 1,
-                    "heading": "References",
-                    "context": "See Example site, Other",
-                },
-            ],
+        self.assertIn(
+            "See [Example site](https://example.test/a), "
+            "[Other](https://example.test/b)",
+            markdown,
         )
-        for link in links:
-            self.assertEqual(
-                set(link),
-                {
-                    "label",
-                    "url",
-                    "tab_id",
-                    "tab_title",
-                    "paragraph_index",
-                    "heading",
-                    "context",
-                },
-            )
+        self.assertNotIn("## Links", markdown)
 
-    def test_extracts_links_from_table_cells_and_table_of_contents(self):
+    def test_renders_invalid_link_urls_as_plain_text(self):
+        markdown = parse_document(paragraph_links_response())
+
+        self.assertIn("EmptyBad Missing", markdown)
+
+    def test_renders_links_in_table_cells_and_table_of_contents(self):
         payload = {
             "content": {
                 "tabs": [
@@ -411,33 +383,16 @@ class ParseDocumentLinksTests(unittest.TestCase):
             }
         }
 
-        links = parse_document_links(payload)
+        markdown = parse_document(payload)
 
-        self.assertEqual(
-            links,
-            [
-                {
-                    "label": "link",
-                    "url": "https://example.test/cell",
-                    "tab_id": "t.1",
-                    "tab_title": "Data",
-                    "paragraph_index": 1,
-                    "heading": "Table Heading",
-                    "context": "Cell link",
-                },
-                {
-                    "label": "TOC link",
-                    "url": "https://example.test/toc",
-                    "tab_id": "t.1",
-                    "tab_title": "Data",
-                    "paragraph_index": 2,
-                    "heading": "Table Heading",
-                    "context": "TOC link",
-                },
-            ],
+        self.assertIn(
+            "Cell [link](https://example.test/cell)", markdown
+        )
+        self.assertIn(
+            "[TOC link](https://example.test/toc)", markdown
         )
 
-    def test_extracts_links_across_multiple_tabs_in_document_order(self):
+    def test_renders_links_across_multiple_tabs_in_order(self):
         payload = {
             "content": {
                 "tabs": [
@@ -468,21 +423,15 @@ class ParseDocumentLinksTests(unittest.TestCase):
             }
         }
 
-        links = parse_document_links(payload)
+        markdown = parse_document(payload)
 
-        self.assertEqual(
-            [
-                (link["url"], link["tab_id"], link["tab_title"], link["heading"], link["paragraph_index"])
-                for link in links
-            ],
-            [
-                ("https://example.test/1", "t.0", "First", "First Heading", 1),
-                ("https://example.test/2", "t.1", "Second", "", 0),
-                ("https://example.test/3", "t.1", "Second", "Later Heading", 2),
-            ],
-        )
+        first = markdown.index("[First link](https://example.test/1)")
+        second = markdown.index("[Second link](https://example.test/2)")
+        third = markdown.index("[Later link](https://example.test/3)")
+        self.assertLess(first, second)
+        self.assertLess(second, third)
 
-    def test_extracts_links_from_legacy_body(self):
+    def test_renders_legacy_body_links(self):
         payload = {
             "content": {
                 "title": "Legacy",
@@ -497,20 +446,19 @@ class ParseDocumentLinksTests(unittest.TestCase):
             }
         }
 
+        markdown = parse_document(payload)
+
         self.assertEqual(
-            parse_document_links(payload),
-            [
-                {
-                    "label": "Legacy link",
-                    "url": "https://example.test/legacy",
-                    "tab_id": None,
-                    "tab_title": "",
-                    "paragraph_index": 1,
-                    "heading": "Legacy Heading",
-                    "context": "Legacy link",
-                }
-            ],
+            markdown,
+            "# Legacy\n\nLegacy Heading\n\n"
+            "[Legacy link](https://example.test/legacy)",
         )
+
+    def test_adds_no_links_when_document_has_no_links(self):
+        markdown = parse_document(docs_response())
+
+        self.assertNotIn("](", markdown)
+        self.assertNotIn("## Links", markdown)
 
     def test_rejects_malformed_shapes(self):
         cases = [
@@ -549,60 +497,11 @@ class ParseDocumentLinksTests(unittest.TestCase):
         for payload, message in cases:
             with self.subTest(message=message):
                 with self.assertRaisesRegex(GwscliError, message):
-                    parse_document_links(payload)
+                    parse_document(payload)
 
 
-class ReadDocumentRawTests(unittest.TestCase):
-    @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value="/usr/bin/gwscli")
-    @patch("gwscli_wrapper.reading_docs.common.subprocess.run")
-    def test_returns_content_mapping_and_passes_comments_flag(self, run, which):
-        payload = docs_response()
-        run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout=json.dumps(payload), stderr=""
-        )
-
-        document = read_document_raw("doc-id", include_suggestions=True, timeout=12)
-
-        self.assertEqual(document, payload["content"])
-        self.assertEqual(
-            run.call_args.args[0],
-            [
-                "/usr/bin/gwscli",
-                "docs",
-                "read_doc",
-                "--documentId",
-                "doc-id",
-                "--commentsIncluded",
-            ],
-        )
-        self.assertEqual(run.call_args.kwargs["timeout"], 12)
-        self.assertFalse(run.call_args.kwargs.get("shell", False))
-
-    @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value="gwscli")
-    @patch("gwscli_wrapper.reading_docs.common.subprocess.run")
-    def test_rejects_malformed_raw_response(self, run, which):
-        run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout=json.dumps({"content": []}), stderr=""
-        )
-
-        with self.assertRaisesRegex(GwscliError, "missing object at 'content'"):
-            read_document_raw("doc-id")
-
-    @patch("gwscli_wrapper.reading_docs.documents.read_document_raw")
-    def test_extract_document_links_uses_raw_reader(self, raw_mock):
-        raw_mock.return_value = paragraph_links_response()["content"]
-
-        links = extract_document_links("doc-id", timeout=5, executable="/cli")
-
-        raw_mock.assert_called_once_with("doc-id", timeout=5, executable="/cli")
-        self.assertEqual(
-            [link["url"] for link in links],
-            ["https://example.test/a", "https://example.test/b"],
-        )
-
-
-class StructuredReadExportTests(unittest.TestCase):
-    def test_structured_apis_are_exported_from_both_packages(self):
+class PublicReadApiTests(unittest.TestCase):
+    def test_raw_and_link_apis_are_not_exported(self):
         import gwscli_wrapper
         from gwscli_wrapper import reading_docs
 
@@ -613,10 +512,10 @@ class StructuredReadExportTests(unittest.TestCase):
         )
         for name in names:
             with self.subTest(name=name):
-                self.assertIn(name, gwscli_wrapper.__all__)
-                self.assertIn(name, reading_docs.__all__)
-                self.assertTrue(hasattr(gwscli_wrapper, name))
-                self.assertTrue(hasattr(reading_docs, name))
+                self.assertNotIn(name, gwscli_wrapper.__all__)
+                self.assertNotIn(name, reading_docs.__all__)
+                self.assertFalse(hasattr(gwscli_wrapper, name))
+                self.assertFalse(hasattr(reading_docs, name))
 
 
 class CommandLineTests(unittest.TestCase):
@@ -656,112 +555,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "# Result\n")
 
 
-    @patch(
-        "gwscli_wrapper.__main__.extract_document_links",
-        return_value=[{"label": "Link", "url": "https://example.test"}],
-    )
-    def test_writes_links_json_to_stdout(self, extract_mock):
-        stdout = io.StringIO()
-        with redirect_stdout(stdout):
-            result = main(
-                [
-                    "--document-type",
-                    "docs",
-                    "--document-id",
-                    "doc-id",
-                    "--links-json",
-                ]
-            )
-
-        self.assertEqual(result, 0)
-        self.assertEqual(
-            json.loads(stdout.getvalue()),
-            [{"label": "Link", "url": "https://example.test"}],
-        )
-        extract_mock.assert_called_once_with("doc-id", timeout=30)
-
-    @patch(
-        "gwscli_wrapper.__main__.extract_document_links",
-        return_value=[{"label": "Link", "url": "https://example.test"}],
-    )
-    def test_writes_links_json_to_output_file(self, extract_mock):
-        with tempfile.TemporaryDirectory() as directory:
-            output_path = Path(directory) / "links.json"
-            stdout = io.StringIO()
-            stderr = io.StringIO()
-            with redirect_stdout(stdout), redirect_stderr(stderr):
-                result = main(
-                    [
-                        "--document-type",
-                        "docs",
-                        "--document-id",
-                        "doc-id",
-                        "--links-json",
-                        "--output",
-                        str(output_path),
-                    ]
-                )
-
-            self.assertEqual(result, 0)
-            self.assertEqual(
-                json.loads(output_path.read_text(encoding="utf-8")),
-                [{"label": "Link", "url": "https://example.test"}],
-            )
-            self.assertEqual(stdout.getvalue(), "")
-            self.assertIn(str(output_path), stderr.getvalue())
-
-    @patch(
-        "gwscli_wrapper.__main__.read_document_raw",
-        return_value={"title": "Raw", "body": {"content": []}},
-    )
-    def test_writes_raw_json_and_forwards_annotation_flags(self, raw_mock):
-        stdout = io.StringIO()
-        with redirect_stdout(stdout):
-            result = main(
-                [
-                    "--document-type",
-                    "docs",
-                    "--document-id",
-                    "doc-id",
-                    "--raw-json",
-                    "--include-comments",
-                    "--include-suggestions",
-                ]
-            )
-
-        self.assertEqual(result, 0)
-        self.assertEqual(
-            json.loads(stdout.getvalue()),
-            {"title": "Raw", "body": {"content": []}},
-        )
-        self.assertIn('  "title": "Raw"', stdout.getvalue())
-        raw_mock.assert_called_once_with(
-            "doc-id",
-            include_comments=True,
-            include_suggestions=True,
-            timeout=30,
-        )
-
-    def test_rejects_both_json_flags_together(self):
-        stderr = io.StringIO()
-        with (
-            redirect_stderr(stderr),
-            self.assertRaises(SystemExit),
-        ):
-            main(
-                [
-                    "--document-type",
-                    "docs",
-                    "--document-id",
-                    "doc-id",
-                    "--links-json",
-                    "--raw-json",
-                ]
-            )
-
-        self.assertIn("cannot be used together", stderr.getvalue())
-
-    def test_rejects_json_flags_for_sheets(self):
+    def test_rejects_removed_json_flags(self):
         for flag in ("--links-json", "--raw-json"):
             with self.subTest(flag=flag):
                 stderr = io.StringIO()
@@ -769,17 +563,14 @@ class CommandLineTests(unittest.TestCase):
                     main(
                         [
                             "--document-type",
-                            "sheets",
+                            "docs",
                             "--document-id",
-                            "sheet-id",
+                            "doc-id",
                             flag,
                         ]
                     )
 
-                self.assertIn(
-                    "only valid when --document-type is docs",
-                    stderr.getvalue(),
-                )
+                self.assertIn("unrecognized arguments", stderr.getvalue())
 
 
 if __name__ == "__main__":

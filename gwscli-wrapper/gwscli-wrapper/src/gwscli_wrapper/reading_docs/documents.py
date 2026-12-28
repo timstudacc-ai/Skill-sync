@@ -232,86 +232,6 @@ def read_document(
     )
 
 
-def read_document_raw(
-    document_id: str,
-    *,
-    include_comments: bool = False,
-    include_suggestions: bool = False,
-    timeout: float = 30,
-    executable: str | None = None,
-) -> dict[str, Any]:
-    """Read one Google Doc by ID and return the raw Docs document resource."""
-    payload = _read_docs_payload(
-        document_id,
-        include_comments=include_comments,
-        include_suggestions=include_suggestions,
-        timeout=timeout,
-        executable=executable,
-    )
-    document = _document_from_payload(payload)
-    _tab_sections_from_document(document)
-    return document
-
-
-def parse_document_links(payload: Any) -> list[dict[str, Any]]:
-    """Extract inline links from a gwscli Docs response in document order."""
-    document = _document_from_payload(payload)
-    tab_sections = _tab_sections_from_document(document)
-    links: list[dict[str, Any]] = []
-    for tab_section in tab_sections:
-        _collect_tab_links(tab_section, links)
-    return links
-
-
-def extract_document_links(
-    document_id: str,
-    *,
-    timeout: float = 30,
-    executable: str | None = None,
-) -> list[dict[str, Any]]:
-    """Read one Google Doc by ID and return its inline links."""
-    document = read_document_raw(
-        document_id,
-        timeout=timeout,
-        executable=executable,
-    )
-    return parse_document_links({"content": document})
-
-
-def _is_heading_paragraph(paragraph: Any) -> bool:
-    if not isinstance(paragraph, Mapping):
-        return False
-    style = paragraph.get("paragraphStyle")
-    if not isinstance(style, Mapping):
-        return False
-    named_style = style.get("namedStyleType")
-    return isinstance(named_style, str) and named_style.startswith("HEADING_")
-
-
-def _paragraph_elements(paragraph: Any) -> list[Any]:
-    if not isinstance(paragraph, Mapping):
-        raise GwscliError("Unexpected Docs response: paragraph must be an object.")
-    elements = paragraph.get("elements", [])
-    if not isinstance(elements, list):
-        raise GwscliError(
-            "Unexpected Docs response: paragraph elements must be a list."
-        )
-    return elements
-
-
-def _paragraph_plain_text(paragraph: Any) -> str:
-    parts: list[str] = []
-    for element in _paragraph_elements(paragraph):
-        if not isinstance(element, Mapping):
-            raise GwscliError(
-                "Unexpected Docs response: paragraph element must be an object."
-            )
-        text_run = element.get("textRun")
-        if isinstance(text_run, Mapping) and isinstance(text_run.get("content"), str):
-            parts.append(text_run["content"])
-    return "".join(parts).rstrip("\n")
-
-
 def _link_url(text_run: Mapping[str, Any]) -> str | None:
     text_style = text_run.get("textStyle")
     if not isinstance(text_style, Mapping):
@@ -325,224 +245,9 @@ def _link_url(text_run: Mapping[str, Any]) -> str | None:
     return url
 
 
-def _make_link(
-    parts: list[str],
-    url: str,
-    *,
-    tab_id: str | None,
-    tab_title: str,
-    paragraph_index: int,
-    heading: str,
-    context: str,
-) -> dict[str, Any]:
-    return {
-        "label": "".join(parts).rstrip("\n"),
-        "url": url,
-        "tab_id": tab_id,
-        "tab_title": tab_title,
-        "paragraph_index": paragraph_index,
-        "heading": heading,
-        "context": context,
-    }
-
-
-def _collect_paragraph_links(
-    paragraph: Any,
-    *,
-    tab_id: str | None,
-    tab_title: str,
-    paragraph_index: int,
-    heading: str,
-    links: list[dict[str, Any]],
-) -> None:
-    context = _paragraph_plain_text(paragraph)
-    elements = _paragraph_elements(paragraph)
-    current_url: str | None = None
-    current_parts: list[str] = []
-    for element in elements:
-        if not isinstance(element, Mapping):
-            raise GwscliError(
-                "Unexpected Docs response: paragraph element must be an object."
-            )
-        text_run = element.get("textRun")
-        content: str | None = None
-        url: str | None = None
-        if isinstance(text_run, Mapping) and isinstance(text_run.get("content"), str):
-            content = text_run["content"]
-            url = _link_url(text_run)
-        if content is None or url is None:
-            if current_url is not None:
-                links.append(
-                    _make_link(
-                        current_parts,
-                        current_url,
-                        tab_id=tab_id,
-                        tab_title=tab_title,
-                        paragraph_index=paragraph_index,
-                        heading=heading,
-                        context=context,
-                    )
-                )
-                current_url = None
-                current_parts = []
-            continue
-        if current_url == url:
-            current_parts.append(content)
-        else:
-            if current_url is not None:
-                links.append(
-                    _make_link(
-                        current_parts,
-                        current_url,
-                        tab_id=tab_id,
-                        tab_title=tab_title,
-                        paragraph_index=paragraph_index,
-                        heading=heading,
-                        context=context,
-                    )
-                )
-            current_url = url
-            current_parts = [content]
-    if current_url is not None:
-        links.append(
-            _make_link(
-                current_parts,
-                current_url,
-                tab_id=tab_id,
-                tab_title=tab_title,
-                paragraph_index=paragraph_index,
-                heading=heading,
-                context=context,
-            )
-        )
-
-
-def _collect_tab_links(tab_section: _TabSection, links: list[dict[str, Any]]) -> None:
-    heading = ""
-    for element_index, element in enumerate(tab_section.elements):
-        if not isinstance(element, Mapping):
-            raise GwscliError(
-                "Unexpected Docs body structure: each element must be an object."
-            )
-        if "paragraph" in element:
-            paragraph = element["paragraph"]
-            if _is_heading_paragraph(paragraph):
-                heading = _paragraph_plain_text(paragraph)
-            _collect_paragraph_links(
-                paragraph,
-                tab_id=tab_section.tab_id,
-                tab_title=tab_section.title,
-                paragraph_index=element_index,
-                heading=heading,
-                links=links,
-            )
-        elif "table" in element:
-            _collect_table_links(
-                element["table"],
-                tab_id=tab_section.tab_id,
-                tab_title=tab_section.title,
-                paragraph_index=element_index,
-                heading=heading,
-                links=links,
-            )
-        elif "tableOfContents" in element:
-            table_of_contents = element["tableOfContents"]
-            if not isinstance(table_of_contents, Mapping) or not isinstance(
-                table_of_contents.get("content", []), list
-            ):
-                raise GwscliError(
-                    "Unexpected Docs response: malformed table of contents."
-                )
-            _collect_content_links(
-                table_of_contents.get("content", []),
-                tab_id=tab_section.tab_id,
-                tab_title=tab_section.title,
-                paragraph_index=element_index,
-                heading=heading,
-                links=links,
-            )
-
-
-def _collect_table_links(
-    table: Any,
-    *,
-    tab_id: str | None,
-    tab_title: str,
-    paragraph_index: int,
-    heading: str,
-    links: list[dict[str, Any]],
-) -> None:
-    if not isinstance(table, Mapping) or not isinstance(table.get("tableRows"), list):
-        raise GwscliError("Unexpected Docs response: malformed table.")
-    for row in table["tableRows"]:
-        if not isinstance(row, Mapping) or not isinstance(row.get("tableCells"), list):
-            raise GwscliError("Unexpected Docs response: malformed table row.")
-        for cell in row["tableCells"]:
-            if not isinstance(cell, Mapping):
-                raise GwscliError("Unexpected Docs response: malformed table cell.")
-            content = cell.get("content", [])
-            if not isinstance(content, list):
-                raise GwscliError(
-                    "Unexpected Docs response: table cell content must be a list."
-                )
-            _collect_content_links(
-                content,
-                tab_id=tab_id,
-                tab_title=tab_title,
-                paragraph_index=paragraph_index,
-                heading=heading,
-                links=links,
-            )
-
-
-def _collect_content_links(
-    elements: list[Any],
-    *,
-    tab_id: str | None,
-    tab_title: str,
-    paragraph_index: int,
-    heading: str,
-    links: list[dict[str, Any]],
-) -> None:
-    for element in elements:
-        if not isinstance(element, Mapping):
-            raise GwscliError(
-                "Unexpected Docs body structure: each element must be an object."
-            )
-        if "paragraph" in element:
-            _collect_paragraph_links(
-                element["paragraph"],
-                tab_id=tab_id,
-                tab_title=tab_title,
-                paragraph_index=paragraph_index,
-                heading=heading,
-                links=links,
-            )
-        elif "table" in element:
-            _collect_table_links(
-                element["table"],
-                tab_id=tab_id,
-                tab_title=tab_title,
-                paragraph_index=paragraph_index,
-                heading=heading,
-                links=links,
-            )
-        elif "tableOfContents" in element:
-            nested = element["tableOfContents"]
-            if not isinstance(nested, Mapping) or not isinstance(
-                nested.get("content", []), list
-            ):
-                raise GwscliError(
-                    "Unexpected Docs response: malformed table of contents."
-                )
-            _collect_content_links(
-                nested.get("content", []),
-                tab_id=tab_id,
-                tab_title=tab_title,
-                paragraph_index=paragraph_index,
-                heading=heading,
-                links=links,
-            )
+def _markdown_link(label: str, url: str) -> str:
+    escaped_label = label.replace("\\", "\\\\").replace("]", "\\]")
+    return f"[{escaped_label}]({url})"
 
 
 def _render_elements(
@@ -612,6 +317,23 @@ def _render_paragraph(paragraph: Any) -> str:
         )
 
     text_parts: list[str] = []
+    pending_url: str | None = None
+    pending_parts: list[str] = []
+
+    def flush_link() -> None:
+        nonlocal pending_url, pending_parts
+        if pending_url is None:
+            return
+        label = "".join(pending_parts)
+        trailing_newlines = len(label) - len(label.rstrip("\n"))
+        label = label.rstrip("\n")
+        if label:
+            text_parts.append(_markdown_link(label, pending_url))
+        if trailing_newlines:
+            text_parts.append("\n" * trailing_newlines)
+        pending_url = None
+        pending_parts = []
+
     for element in elements:
         if not isinstance(element, Mapping):
             raise GwscliError(
@@ -619,11 +341,21 @@ def _render_paragraph(paragraph: Any) -> str:
             )
         text_run = element.get("textRun")
         if isinstance(text_run, Mapping) and isinstance(text_run.get("content"), str):
-            text_parts.append(text_run["content"])
+            url = _link_url(text_run)
+            if url is None:
+                flush_link()
+                text_parts.append(text_run["content"])
+            else:
+                if pending_url is not None and pending_url != url:
+                    flush_link()
+                pending_url = url
+                pending_parts.append(text_run["content"])
             continue
+        flush_link()
         keys = [key for key in element if key not in {"startIndex", "endIndex"}]
         if keys:
             text_parts.append(f"[Unsupported paragraph element: {keys[0]}]")
+    flush_link()
 
     text = "".join(text_parts).rstrip("\n")
     if not text:
@@ -679,9 +411,6 @@ def _optional_int(value: Any) -> int | None:
 
 
 __all__ = [
-    "extract_document_links",
     "parse_document",
-    "parse_document_links",
     "read_document",
-    "read_document_raw",
 ]
