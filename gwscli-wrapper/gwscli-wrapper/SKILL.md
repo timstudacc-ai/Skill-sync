@@ -11,14 +11,25 @@ Read a Google Doc or Sheet by ID and return its content as Markdown, and regener
 
 This directory is a Python project with its own virtual environment (`.venv`). Run the wrapper inside that environment, never with a global `python`. The distribution is `gwscli-wrapper` and the import package is `gwscli_wrapper`.
 
-Activate the venv and install the project from the project root. This installs every runtime dependency, including Pillow for image sizing:
+Use `run.sh` from this directory as the stable entry point. It resolves the skill directory even through a symlink, repairs stale absolute paths in `.venv` after the skill directory moves, and runs the command with the venv interpreter:
 
 ```bash
-source .venv/bin/activate
-python -m pip install -e .
+./run.sh read --document-type docs --document-id ID [--output FILE.md]
+./run.sh writer --document-id=DOCUMENT_ID --script=/path/to/report.py
+./run.sh python -c "import gwscli_wrapper; print(gwscli_wrapper.__file__)"
+./run.sh pip install -e .
 ```
 
-The editable install exposes the `gwscli-wrapper` (read) and `gwscli-wrapper-writer` (write) commands inside the venv. Without activation, use the venv binaries directly: `.venv/bin/python -m gwscli_wrapper ...` or `.venv/bin/gwscli-wrapper ...`. `gwscli` itself must already be on `PATH`; the wrapper shells out to it. Python 3.10 or newer is required.
+`read` (also selected when the first argument starts with `-`), `writer`, `python`, and `pip` are the supported subcommands; `./run.sh help` lists them. Prefer the launcher over calling `.venv/bin/...` directly: moving or renaming the skill directory invalidates the venv's shebangs and editable `.pth` file, and `run.sh` repairs them.
+
+To create or rebuild the environment manually:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+```
+
+The editable install exposes the `gwscli-wrapper` (read) and `gwscli-wrapper-writer` (write) commands inside the venv and installs runtime dependencies, including Pillow for image sizing. After `run.sh` has repaired the venv, `.venv/bin/python -m gwscli_wrapper ...` and `.venv/bin/gwscli-wrapper ...` work again. `gwscli` itself must already be on `PATH`; the wrapper shells out to it. Python 3.10 or newer is required.
 
 When a consuming skill such as `alnicko-reports` imports the wrapper, install both local projects in editable mode into the same virtual environment: install `gwscli-wrapper` first, then the consuming project. The consumer imports `gwscli_wrapper` at module load, so a copied wheel or a separate venv goes stale as soon as the wrapper source changes; see the consuming skill for the exact setup commands.
 
@@ -33,7 +44,7 @@ python -m gwscli_wrapper --document-type sheets --document-id ID [--range 'Tab!A
 
 `--include-comments` and `--include-suggestions` are Docs-only and read-only; passing either with `--document-type sheets` is rejected. Both are off by default, so output without either flag is unchanged.
 
-These commands assume the project venv is activated. `gwscli-wrapper ...` is the equivalent console script after installation. When working from another directory without activation, call the absolute path to the venv interpreter instead.
+Prepend `read` (or call `run.sh` from another directory by its absolute path) in place of a bare `python`. `gwscli-wrapper ...` is the equivalent console script after installation, and `./run.sh` without a command and with an option first also runs the reader.
 
 With `--output`, the wrapper writes UTF-8 Markdown to that path and reports the destination on stderr; without it, Markdown is written to stdout. The wrapper owns CLI invocation, JSON parsing, and Markdown conversion.
 
@@ -87,8 +98,7 @@ Use this workflow to regenerate or update the body of an existing native Google 
 Only `save()` performs remote writes; builder calls only assemble and validate blocks in memory. For a script runner, put only the `build(document)` function in the local report script; the runner owns the session, save, and verification lifecycle:
 
 ```bash
-source /path/to/gwscli-wrapper/.venv/bin/activate
-gwscli-wrapper-writer \
+/path/to/gwscli-wrapper/run.sh writer \
   --document-id="DOCUMENT_ID" \
   --script="/path/to/report.py"
 ```
