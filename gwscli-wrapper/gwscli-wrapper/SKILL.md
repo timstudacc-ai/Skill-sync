@@ -77,7 +77,7 @@ Annotations render as blockquote callouts immediately after the last rendered bl
 - Suggestion text in the body is left untouched and annotated only. The wrapper does not accept, reject, or rewrite suggested changes.
 - A quote line `*Anchored to: “…”*` is added when the annotation spans more than one rendered block, attaches to a table as a whole, sits in a non-body segment, or is unplaced. Quotes collapse whitespace and truncate at 120 characters.
 - Threads with no overlapping rendered block, including anchors in headers, footers, or footnotes (`segmentId` non-empty), missing anchor maps, legacy bodies without spans, and anchors inside table cells, go to `## Comments and suggestions outside the rendered text` at the end of the output.
-- A missing or non-list `content.comments` or `content.suggestions` array when its flag is enabled is a `GwscliError`, not an empty result. Missing or malformed anchors are placed in the appendix without guessing.
+- A missing or `None` `content.comments` or `content.suggestions` array when its flag is enabled is treated as empty. A present non-list value for either array is still a `GwscliError`. Missing or malformed anchors are placed in the appendix without guessing.
 - The reader remains read-only: it cannot reply to or resolve comments, nor accept or reject suggestions, and it never initiates authentication.
 
 ## Sheets output

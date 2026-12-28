@@ -83,10 +83,11 @@ def parse_comment_threads(
     if not enabled:
         return []
     raw_comments = document.get("comments")
-    if not isinstance(raw_comments, list):
+    if raw_comments is None:
+        raw_comments = []
+    elif not isinstance(raw_comments, list):
         raise GwscliError(
-            "Docs response did not include comments despite include_comments; "
-            "verify gwscli supports --commentsIncluded."
+            "Unexpected Docs response: comments must be an array."
         )
 
     threads: list[CommentThread] = []
@@ -123,10 +124,11 @@ def parse_suggestion_threads(
     if not enabled:
         return []
     raw_suggestions = document.get("suggestions")
-    if not isinstance(raw_suggestions, list):
+    if raw_suggestions is None:
+        raw_suggestions = []
+    elif not isinstance(raw_suggestions, list):
         raise GwscliError(
-            "Docs response did not include suggestions despite include_suggestions; "
-            "verify gwscli supports --commentsIncluded."
+            "Unexpected Docs response: suggestions must be an array."
         )
 
     threads: list[SuggestionThread] = []
