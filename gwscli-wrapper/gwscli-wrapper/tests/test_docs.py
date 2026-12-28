@@ -16,6 +16,7 @@ from gwscli_wrapper import (
     read_document_raw,
 )
 from gwscli_wrapper.__main__ import main
+from gwscli_wrapper.reading_docs.common import run_gwscli_json
 
 
 def docs_response():
@@ -196,7 +197,26 @@ class ReadDocumentTests(unittest.TestCase):
         )
         self.assertFalse(run.call_args.kwargs.get("shell", False))
         self.assertEqual(run.call_args.kwargs["timeout"], 30)
+        self.assertNotIn("input", run.call_args.kwargs)
         which.assert_called_once_with("gwscli")
+
+    @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value="gwscli")
+    @patch("gwscli_wrapper.reading_docs.common.subprocess.run")
+    def test_run_gwscli_json_passes_confirmation_input_when_confirmed(
+        self, run, which
+    ):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="{}", stderr=""
+        )
+
+        run_gwscli_json(
+            ["docs", "update_doc", "--documentId", "doc-id"],
+            operation="Docs update",
+            timeout=5,
+            confirm=True,
+        )
+
+        self.assertEqual(run.call_args.kwargs["input"], "ALLOW_ONCE\n")
 
     @patch("gwscli_wrapper.reading_docs.common.shutil.which", return_value=None)
     def test_reports_missing_cli(self, which):

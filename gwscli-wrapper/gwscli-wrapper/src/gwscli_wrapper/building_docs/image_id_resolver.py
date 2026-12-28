@@ -51,7 +51,11 @@ def _run(
 ) -> Any:
     try:
         return run_gwscli_json(
-            arguments, operation=operation, timeout=timeout, executable=executable
+            arguments,
+            operation=operation,
+            timeout=timeout,
+            executable=executable,
+            confirm=True,
         )
     except GwscliError as error:
         if is_auth_message(str(error)):

@@ -35,6 +35,7 @@ from typing import Any
 from ..building_docs.writer_builder import DocumentBuilder
 from ..cli_runner import auth_guidance as _auth_guidance
 from ..cli_runner import is_auth_message as _is_auth_message
+from ..confirmation import ALLOW_ONCE_INPUT
 from ..reading_docs.common import GwscliError, run_gwscli_json
 from ..verification_docs.writer_verifier import DocumentVerifier
 from ..writer_common import (
@@ -413,6 +414,7 @@ def _run_update(
         try:
             result = subprocess.run(
                 arguments,
+                input=ALLOW_ONCE_INPUT,
                 capture_output=True,
                 text=True,
                 timeout=session.timeout,
