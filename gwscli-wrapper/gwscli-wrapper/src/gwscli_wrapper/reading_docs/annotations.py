@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from common import GwscliError
+from .common import GwscliError
 
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}")
 _ACTION_TEXTS = {

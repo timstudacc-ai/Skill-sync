@@ -61,42 +61,28 @@ def run_json_command(
     timeout: float,
     auth_scope: str = "Docs read/update",
     auth_actor: str = "writer",
-<<<<<<< HEAD
     confirm: bool = False,
-=======
     stdin_text: str | None = None,
->>>>>>> origin/main
 ) -> Any:
     """Run one gwscli command without a shell and decode its JSON output."""
     if timeout <= 0:
         raise GwscliError("timeout must be greater than zero.")
-<<<<<<< HEAD
+    environment = dict(os.environ)
+    environment["NO_COLOR"] = "1"
     kwargs: dict[str, Any] = {
         "capture_output": True,
         "text": True,
         "timeout": timeout,
         "check": False,
         "shell": False,
+        "env": environment,
     }
-    if confirm:
+    if stdin_text is not None:
+        kwargs["input"] = stdin_text
+    elif confirm:
         kwargs["input"] = ALLOW_ONCE_INPUT
     try:
         result = subprocess.run(list(arguments), **kwargs)
-=======
-    environment = dict(os.environ)
-    environment["NO_COLOR"] = "1"
-    try:
-        result = subprocess.run(
-            list(arguments),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            shell=False,
-            input=stdin_text,
-            env=environment,
-        )
->>>>>>> origin/main
     except subprocess.TimeoutExpired as error:
         raise GwscliError(
             f"gwscli {operation} timed out after {timeout:g} seconds."
