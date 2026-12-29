@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nlm-llm-wiki"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["gwscli-wrapper"]
+
+[project.scripts]
+nlm_llm_wiki_init = "nlm_llm_wiki.cli:main_init"
+nlm_llm_wiki_update = "nlm_llm_wiki.cli:main_update"
+nlm_llm_wiki_insert = "nlm_llm_wiki.cli:main_insert"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["nlm_llm_wiki*"]
