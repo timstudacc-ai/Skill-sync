@@ -7,8 +7,9 @@ from typing import Any
 
 from ..styles import BorderStyle, ParagraphStyle, TableCellStyle, TextStyle
 
-"""TODO it is better to make split this into multiple rendere classes (Table styles renderer, Paragraph styles renderer, Text styles renderer) and then have a main renderer that uses these renderers to render the document. 
-This will make it easier to maintain and extend the code in the future."""
+# TODO: split this into table/paragraph/text style renderers composed by a
+# main renderer to make future style extensions easier to maintain.
+# Field-mask order is fixed so equivalent calls render byte-identically.
 TEXT_STYLE_FIELD_ORDER = (
     "bold",
     "italic",
@@ -44,19 +45,23 @@ TABLE_CELL_STYLE_FIELD_ORDER = (
 
 
 def dimension(value: float) -> dict[str, Any]:
+    """Wrap a point measurement in the Docs dimension object."""
     return {"magnitude": value, "unit": "PT"}
 
 
 def rgb_color(color: tuple[float, float, float]) -> dict[str, float]:
+    """Convert an RGB triple into the Docs ``rgbColor`` object."""
     red, green, blue = color
     return {"red": red, "green": green, "blue": blue}
 
 
 def color_style(color: tuple[float, float, float]) -> dict[str, Any]:
+    """Wrap an RGB triple in the nested Docs optionalColor shape."""
     return {"color": {"rgbColor": rgb_color(color)}}
 
 
 def border_json(border: BorderStyle) -> dict[str, Any]:
+    """Convert a validated border style into a Docs border object."""
     return {
         "color": {"color": {"rgbColor": rgb_color(border.color)}},
         "width": dimension(border.width),
@@ -67,6 +72,7 @@ def border_json(border: BorderStyle) -> dict[str, Any]:
 def _ordered(
     values: Mapping[str, Any], order: Sequence[str]
 ) -> tuple[dict[str, Any], list[str]]:
+    """Return a style object and its field mask in the canonical field order."""
     style: dict[str, Any] = {}
     fields: list[str] = []
     for field in order:
@@ -77,6 +83,11 @@ def _ordered(
 
 
 def _text_style_values(text_style: TextStyle) -> dict[str, Any]:
+    """Collect only the non-None overrides from a ``TextStyle``.
+
+    ``font_weight`` is nested under ``weightedFontFamily`` only when a font
+    family is also set, because the Docs API rejects a weight without a family.
+    """
     values: dict[str, Any] = {}
     for field in ("bold", "italic", "underline", "strikethrough"):
         value = getattr(text_style, field)
@@ -99,6 +110,7 @@ def _text_style_values(text_style: TextStyle) -> dict[str, Any]:
 def _paragraph_style_values(
     paragraph_style: ParagraphStyle,
 ) -> dict[str, Any]:
+    """Collect only the non-None overrides from a ``ParagraphStyle``."""
     values: dict[str, Any] = {}
     if paragraph_style.alignment is not None:
         values["alignment"] = paragraph_style.alignment
@@ -122,6 +134,11 @@ def merge_text_style(
     base_fields: Sequence[str],
     text_style: TextStyle | None,
 ) -> tuple[dict[str, Any], list[str]]:
+    """Merge text-style overrides onto a base style, returning style and field mask.
+
+    ``None`` or an override with no set fields returns the base unchanged so
+    writer defaults stay byte-identical.
+    """
     base = dict(base_style or {})
     fields = list(base_fields)
     if text_style is None:
@@ -139,6 +156,7 @@ def merge_paragraph_style(
     base_fields: Sequence[str],
     paragraph_style: ParagraphStyle | None,
 ) -> tuple[dict[str, Any], list[str]]:
+    """Merge paragraph-style overrides onto a base style, returning style and mask."""
     base = dict(base_style or {})
     fields = list(base_fields)
     if paragraph_style is None:
@@ -156,6 +174,12 @@ def merge_table_cell_style(
     base_fields: Sequence[str],
     cell_style: TableCellStyle | None,
 ) -> tuple[dict[str, Any], list[str]]:
+    """Merge cell-style overrides onto a base style, returning style and mask.
+
+    A shared ``border`` sets all four sides first; per-side borders then
+    override it. ``background_color=None`` leaves the base fill (for example
+    the header fill) in place because the API has no "no fill" value.
+    """
     base = dict(base_style or {})
     fields = list(base_fields)
     if cell_style is None:

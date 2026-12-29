@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 
 def _check_style(value: Any, expected: type, name: str) -> None:
+    """Reject style arguments of the wrong value-object type."""
     if value is not None and not isinstance(value, expected):
         raise GwscliError(
             f"{name} must be a {expected.__name__} or None."
@@ -35,6 +36,7 @@ class ListBuilder:
         *,
         style: ListStyle | None = None,
     ) -> DocumentSession:
+        """Append a bulleted list; items are strings or ``(text, suffix)`` pairs."""
         return self._add_list(
             "bullet_list", items, ordered=False, style=style
         )
@@ -45,6 +47,7 @@ class ListBuilder:
         *,
         style: ListStyle | None = None,
     ) -> DocumentSession:
+        """Append a numbered list; items are strings or ``(text, suffix)`` pairs."""
         return self._add_list(
             "numbered_list", items, ordered=True, style=style
         )
@@ -56,6 +59,10 @@ class ListBuilder:
         ordered: bool = False,
         style: ListStyle | None = None,
     ) -> DocumentSession:
+        """Append a list whose items carry mixed plain and linked runs.
+
+        Each item is a run sequence accepted by ``HyperlinkBuilder.build_runs``.
+        """
         if not isinstance(items, (list, tuple)) or not items:
             raise GwscliError("link list items must be a non-empty list.")
         _check_style(style, ListStyle, "style")

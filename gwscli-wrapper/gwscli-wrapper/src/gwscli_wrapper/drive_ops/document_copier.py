@@ -39,6 +39,11 @@ class DocumentCopier:
         *,
         parent_id: str | None = None,
     ) -> CopiedDocument:
+        """Copy a Drive file into ``parent_id`` (or the source parent) as ``title``.
+
+        This is a remote mutation; confirmation is supplied on stdin, but the
+        caller is responsible for obtaining the user's explicit approval first.
+        """
         _require_non_empty(file_id, "file_id")
         _require_non_empty(title, "title")
         if parent_id is not None:
@@ -71,6 +76,7 @@ class DocumentCopier:
 
 
 def _require_non_empty(value: Any, name: str) -> None:
+    """Reject missing, non-string, or whitespace-only input values."""
     if not isinstance(value, str) or not value.strip():
         raise GwscliError(f"{name} must be a non-empty string.")
 
@@ -80,6 +86,7 @@ def _parse_copied_document(
     title: str,
     parent_id: str | None,
 ) -> CopiedDocument:
+    """Parse the copy response, falling back to requested title/parent when omitted."""
     if not isinstance(payload, Mapping):
         raise GwscliError("Unexpected Drive copy response: expected a JSON object.")
     document_id = payload.get("id")

@@ -1,21 +1,34 @@
+"""Exception hierarchy for the Hubstaff Tasks wrapper.
+
+Every failure a CLI or script is expected to handle derives from
+``HubstaffError``, so the CLIs can map all expected failures to exit code 1
+without catching broad built-in exceptions.
+"""
+
 from __future__ import annotations
 
 from typing import Any
 
 
 class HubstaffError(Exception):
-    pass
+    """Base class for expected wrapper failures."""
 
 
 class AuthError(HubstaffError):
-    pass
+    """Missing, expired, rejected, or unrefreshable Hubstaff credentials."""
 
 
 class ValidationError(HubstaffError):
-    pass
+    """Invalid user input (JSON fields, names, or rendered values)."""
 
 
 class ApiError(HubstaffError):
+    """Non-success HTTP response from the Hubstaff Tasks API.
+
+    ``status`` is 0 when the request failed before an HTTP response arrived.
+    ``code`` and ``payload`` preserve any API error envelope for inspection.
+    """
+
     def __init__(
         self,
         status: int,
@@ -40,10 +53,15 @@ class ApiError(HubstaffError):
 
 
 class NotFoundError(HubstaffError):
-    pass
+    """A requested task, project, list, member, or label does not exist."""
 
 
 class AmbiguousNameError(HubstaffError):
+    """More than one resource matches a name; ``candidates`` lists each match.
+
+    Ambiguous names are never cached, so the caller can disambiguate and rerun.
+    """
+
     def __init__(self, kind: str, name: str, candidates: list[dict[str, Any]]) -> None:
         self.kind = kind
         self.name = name
@@ -56,8 +74,11 @@ class AmbiguousNameError(HubstaffError):
 
 
 class PaginationError(HubstaffError):
-    pass
+    """A collection response could not be paginated safely."""
 
 
 class UnknownWriteOutcomeError(HubstaffError):
-    pass
+    """A write failed after sending, so the server may or may not have applied it.
+
+    Callers must verify remote state before retrying to avoid duplicates.
+    """

@@ -36,6 +36,7 @@ class GwscliRunner:
         self._resolved_executable: str | None = None
 
     def cli(self) -> str:
+        """Resolve and cache the gwscli executable path once."""
         if self._resolved_executable:
             return self._resolved_executable
         cli = self._executable or shutil.which("gwscli")
@@ -54,6 +55,11 @@ class GwscliRunner:
         operation: str,
         stdin_text: str | None = None,
     ) -> Any:
+        """Run a JSON gwscli command with Drive-scoped auth guidance.
+
+        ``arguments`` must include the executable as element 0 because some
+        callers reuse this runner for both commands and auth-status output.
+        """
         return run_json_command(
             arguments,
             operation=operation,
@@ -69,6 +75,11 @@ class GwscliRunner:
         *,
         operation: str,
     ) -> subprocess.CompletedProcess[str]:
+        """Run a command whose stdout is not JSON (auth status, file download).
+
+        Non-zero exits are returned to the caller, which has operation-specific
+        error text; only spawn failures and timeouts raise ``GwscliError``.
+        """
         environment = dict(os.environ)
         environment["NO_COLOR"] = "1"
         try:
@@ -90,11 +101,13 @@ class GwscliRunner:
 
 
 def require_non_empty(value: Any, name: str) -> None:
+    """Reject missing, non-string, or whitespace-only input values."""
     if not isinstance(value, str) or not value.strip():
         raise GwscliError(f"{name} must be a non-empty string.")
 
 
 def require_source_file(source_path: Path) -> Path:
+    """Validate that a local upload source exists and is a regular file."""
     try:
         source = Path(source_path)
     except TypeError as error:
@@ -109,10 +122,12 @@ def require_source_file(source_path: Path) -> Path:
 
 
 def escape_query_value(value: str) -> str:
+    """Escape backslashes and single quotes for Drive's single-quoted query syntax."""
     return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
 def parse_size(value: Any) -> int | None:
+    """Parse a Drive ``fileSize`` value, tolerating numeric strings and malformed input."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, int):
@@ -126,6 +141,12 @@ def parse_size(value: Any) -> int | None:
 
 
 def parse_drive_file(payload: Any) -> DriveFile:
+    """Normalize one gwscli Drive response object into a ``DriveFile``.
+
+    Missing optional fields become ``None`` or empty strings so callers never
+    need to branch on response shape; a missing ``id`` is a hard error because
+    no follow-up operation could target the file.
+    """
     if not isinstance(payload, Mapping):
         raise GwscliError(
             "Unexpected Drive response: expected a JSON object."

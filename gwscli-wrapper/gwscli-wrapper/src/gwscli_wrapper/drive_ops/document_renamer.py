@@ -28,7 +28,12 @@ def rename_file(
     timeout: float = 30,
     executable: str | None = None,
 ) -> RenamedFile:
-    """Rename one existing Drive file through ``gwscli drive update_file``."""
+    """Rename one existing Drive file's file name through ``gwscli drive update_file``.
+
+    Renaming changes only the Drive folder entry; it never edits the document
+    title page or body. This is a remote mutation and requires explicit user
+    approval before the call.
+    """
     _require_non_empty(file_id, "file_id")
     _require_non_empty(title, "title")
     if timeout <= 0:
@@ -59,6 +64,7 @@ def rename_file(
 
 
 def _require_non_empty(value: Any, name: str) -> None:
+    """Reject missing, non-string, or whitespace-only input values."""
     if not isinstance(value, str) or not value.strip():
         raise GwscliError(f"{name} must be a non-empty string.")
 
@@ -68,6 +74,7 @@ def _parse_renamed_file(
     file_id: str,
     title: str,
 ) -> RenamedFile:
+    """Parse the rename response, falling back to requested ID/title when omitted."""
     if not isinstance(payload, Mapping):
         raise GwscliError(
             "Unexpected Drive rename response: expected a JSON object."

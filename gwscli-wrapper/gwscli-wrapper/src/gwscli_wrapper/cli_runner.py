@@ -14,7 +14,12 @@ from .reading_docs import GwscliError
 
 
 def is_auth_message(text: str) -> bool:
-    """Return True when text looks like a gwscli authentication error."""
+    """Return True when text looks like a gwscli authentication error.
+
+    Matches known OAuth vocabulary and bare HTTP 401/403 statuses so callers
+    can replace opaque failures with manual authorization steps. It is a
+    heuristic and may match unrelated prose containing those markers.
+    """
     lowered = text.lower()
     markers = (
         "failed to obtain token",
@@ -44,7 +49,11 @@ def auth_guidance(
     scope: str = "Docs read/update",
     actor: str = "writer",
 ) -> str:
-    """Return manual authorization guidance for an authentication failure."""
+    """Return manual authorization guidance for an authentication failure.
+
+    The wrapper never starts ``gwscli auth login``; callers must run it in
+    their own terminal because the login is interactive.
+    """
     return (
         f"gwscli {operation} failed with an authentication or access error. "
         f"Authorize {scope} access manually in your own terminal "
@@ -64,7 +73,13 @@ def run_json_command(
     confirm: bool = False,
     stdin_text: str | None = None,
 ) -> Any:
-    """Run one gwscli command without a shell and decode its JSON output."""
+    """Run one gwscli command without a shell and decode its JSON output.
+
+    Non-zero exits, timeouts, invalid JSON, and ``isError`` payloads raise
+    ``GwscliError``; auth-looking failures get manual guidance appended.
+    ``confirm`` or ``stdin_text`` supplies the stdin answer for mutation
+    prompts. ``NO_COLOR=1`` is forced so error text stays clean for logs.
+    """
     if timeout <= 0:
         raise GwscliError("timeout must be greater than zero.")
     environment = dict(os.environ)

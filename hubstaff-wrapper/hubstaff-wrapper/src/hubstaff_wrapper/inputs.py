@@ -1,3 +1,10 @@
+"""Load and validate writer JSON input files.
+
+Validation happens entirely offline before any Hubstaff request, so malformed
+or unknown fields fail fast with no remote side effects. Omitted or ``null``
+optional fields stay ``UNSET`` so update rendering can preserve current values.
+"""
+
 from __future__ import annotations
 
 import datetime as dt
@@ -34,6 +41,7 @@ _COMMENT_KEYS = {"content"}
 
 
 def _load_object(path: str | Path) -> dict[str, Any]:
+    """Read a UTF-8 JSON file and require an object at the root."""
     file_path = Path(path)
     try:
         text = file_path.read_text(encoding="utf-8")
@@ -109,6 +117,11 @@ def _optional_estimate(value: Any, field: str) -> Any:
 
 
 def _parse_deadline(due_on: Any, due_at: Any) -> Any:
+    """Parse ``due_on`` (date) or ``due_at`` (timezone-aware timestamp).
+
+    v1 accepts only one deadline representation per payload, so supplying both
+    is rejected rather than silently preferring one.
+    """
     has_due_on = due_on is not None and due_on is not UNSET
     has_due_at = due_at is not None and due_at is not UNSET
     if has_due_on and has_due_at:
@@ -144,6 +157,7 @@ def _optional_external_id(value: Any) -> Any:
 
 
 def load_task_create_json(path: str | Path) -> Task:
+    """Load a create-task JSON file into a validated ``Task``."""
     data = _load_object(path)
     _reject_unknown(data, _CREATE_KEYS, path)
     if "subject" not in data:
@@ -171,6 +185,11 @@ def load_task_create_json(path: str | Path) -> Task:
 
 
 def load_task_patch_json(path: str | Path) -> TaskPatch:
+    """Load an update-task JSON file into a validated ``TaskPatch``.
+
+    ``followers`` is rejected explicitly because v1 task update has no
+    ``follower_ids`` field and silently dropping it would hide the intent.
+    """
     data = _load_object(path)
     if "followers" in data:
         raise ValidationError(
@@ -191,6 +210,10 @@ def load_task_patch_json(path: str | Path) -> TaskPatch:
 
 
 def load_comment_json(path: str | Path) -> str:
+    """Load a comment JSON file and return its plain-text content.
+
+    ``attachments`` is rejected because v1 cannot upload comment attachments.
+    """
     data = _load_object(path)
     if "attachments" in data:
         raise ValidationError(

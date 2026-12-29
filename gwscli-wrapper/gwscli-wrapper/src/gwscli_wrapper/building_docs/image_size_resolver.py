@@ -36,6 +36,11 @@ class ImageSizeResolver:
         max_width_pt: float | None = None,
         dpi: float | None = None,
     ) -> Size:
+        """Return the image's display size in points, scaling down to ``max_width_pt``.
+
+        DPI resolution order is explicit ``dpi``, image metadata, then 96 DPI.
+        Height is scaled proportionally when the max width clamps the image.
+        """
         if Image is None:
             raise GwscliError(
                 "Pillow is required to size images; install Pillow before adding images."
@@ -77,6 +82,7 @@ class ImageSizeResolver:
 
     @staticmethod
     def _effective_dpi(metadata_dpi: object, override: float | None) -> float:
+        """Choose the DPI override, then metadata, then the 96 DPI fallback."""
         if override is not None:
             return float(override)
         if isinstance(metadata_dpi, (tuple, list)):

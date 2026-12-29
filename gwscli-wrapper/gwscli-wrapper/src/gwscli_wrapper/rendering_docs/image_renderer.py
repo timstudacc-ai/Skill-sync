@@ -16,6 +16,7 @@ class ImageRenderer:
         block: Mapping[str, Any],
         location: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
+        """Build the ``insertInlineImage`` request for one image block."""
         request: dict[str, Any] = {
             "location": dict(location),
             "uri": block["uri"],
@@ -32,6 +33,7 @@ class ImageRenderer:
         end: int,
         tab_id: str | None,
     ) -> list[dict[str, Any]]:
+        """Align the image's hosting paragraph; end excludes the paragraph newline."""
         alignment = block.get("alignment")
         if not alignment:
             return []
@@ -51,6 +53,7 @@ class ImageRenderer:
 
     @staticmethod
     def _object_size(block: Mapping[str, Any]) -> dict[str, Any] | None:
+        """Return Docs objectSize units when both dimensions were resolved."""
         width = block.get("width_pt")
         height = block.get("height_pt")
         if width is None or height is None:

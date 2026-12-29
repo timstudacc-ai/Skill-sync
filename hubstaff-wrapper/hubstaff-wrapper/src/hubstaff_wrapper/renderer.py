@@ -1,3 +1,10 @@
+"""Render request models into Hubstaff Tasks v1 payload envelopes.
+
+Rendering is pure and deterministic; names must already be resolved to IDs.
+Updates compare against the freshly fetched current task and emit only changed
+fields, since v1 has no lock version to protect against stale full-object PATCH.
+"""
+
 from __future__ import annotations
 
 import datetime as dt
@@ -38,6 +45,11 @@ def _normalize_hours(value: Any) -> float | None:
 
 
 def _deadline_fields(value: Any) -> dict[str, Any]:
+    """Convert a date or timezone-aware datetime into v1 due fields.
+
+    Datetimes are normalized to UTC with a ``Z`` suffix so equivalent instants
+    compare equal regardless of the caller's offset.
+    """
     if value is None:
         return {"due_on": None, "due_at": None}
     if isinstance(value, dt.datetime):
@@ -63,6 +75,8 @@ def _parse_current_datetime(value: Any) -> dt.datetime | None:
 
 
 class TaskRenderer:
+    """Produces v1 create/update/comment payloads from validated models."""
+
     def render_create(
         self,
         task: Task,
@@ -71,6 +85,12 @@ class TaskRenderer:
         label_ids: Any = UNSET,
         follower_ids: Any = UNSET,
     ) -> dict[str, Any]:
+        """Build ``{"task": ...}`` with only fields the caller supplied.
+
+        ``None`` and ``UNSET`` optional fields are omitted rather than sent as
+        null, matching v1's create behavior. Resume/ID fields must be passed
+        pre-resolved so this function never performs name lookups.
+        """
         if not isinstance(task, Task):
             raise ValidationError("task must be a Task instance")
         fields: dict[str, Any] = {"subject": _require_text(task.subject, "subject")}
@@ -101,6 +121,7 @@ class TaskRenderer:
         return {"task": fields}
 
     def _pick_ids(self, raw_names: Any, resolved: Any, field: str) -> list[int] | None:
+        """Return resolved IDs, or fail if unresolved names reached the renderer."""
         if resolved is not UNSET:
             return _normalize_ids(resolved, f"{field} IDs")
         if raw_names is UNSET or raw_names is None:
@@ -115,6 +136,12 @@ class TaskRenderer:
         assignee_ids: Any = UNSET,
         label_ids: Any = UNSET,
     ) -> dict[str, Any]:
+        """Build a minimal PATCH envelope containing only values that differ.
+
+        List comparisons are order-insensitive because the API does not
+        guarantee a stable order for assignee and label IDs. An unchanged patch
+        yields ``{"task": {}}`` and callers skip the remote write.
+        """
         if not isinstance(patch, TaskPatch):
             raise ValidationError("patch must be a TaskPatch instance")
         if not isinstance(current_task, dict):
@@ -172,6 +199,7 @@ class TaskRenderer:
         return {"task": fields}
 
     def _update_ids(self, raw_names: Any, resolved: Any, field: str) -> list[int]:
+        """Return update IDs, treating cleared/omitted names as an empty list."""
         if resolved is not UNSET:
             ids = _normalize_ids(resolved, f"{field} IDs")
             return ids or []
@@ -182,6 +210,12 @@ class TaskRenderer:
         raise ValidationError(f"{field} names must be resolved to IDs before rendering")
 
     def _deadline_changes(self, value: Any, current_task: dict[str, Any]) -> dict[str, Any]:
+        """Return deadline fields only when the requested deadline differs.
+
+        v1 returns both ``due_on`` and ``due_at``; the current timestamp is
+        normalized before comparison so equivalent instants do not produce a
+        spurious update.
+        """
         target = _deadline_fields(value)
         current_due_on = current_task.get("due_on")
         current_due_at = _parse_current_datetime(current_task.get("due_at"))
@@ -201,4 +235,5 @@ class TaskRenderer:
         return target
 
     def render_comment(self, text: str) -> dict[str, Any]:
+        """Wrap non-empty comment text in the v1 comment envelope."""
         return {"comment": {"content": _require_text(text, "comment content")}}

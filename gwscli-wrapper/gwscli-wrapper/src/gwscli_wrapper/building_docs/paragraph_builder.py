@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 
 def _check_style(value: Any, expected: type, name: str) -> None:
+    """Reject style arguments of the wrong value-object type."""
     if value is not None and not isinstance(value, expected):
         raise GwscliError(
             f"{name} must be a {expected.__name__} or None."
@@ -36,6 +37,7 @@ class ParagraphBuilder:
         text_style: TextStyle | None = None,
         paragraph_style: ParagraphStyle | None = None,
     ) -> DocumentSession:
+        """Append a Heading 1-6 block; style overrides are optional."""
         if not isinstance(text, str) or not text.strip():
             raise GwscliError("heading text must be a non-empty string.")
         if not isinstance(level, int) or level not in (1, 2, 3, 4, 5, 6):
@@ -64,6 +66,7 @@ class ParagraphBuilder:
         text_style: TextStyle | None = None,
         paragraph_style: ParagraphStyle | None = None,
     ) -> DocumentSession:
+        """Append a plain text paragraph with optional whole-paragraph emphasis."""
         if not isinstance(text, str) or not text:
             raise GwscliError("paragraph text must be a non-empty string.")
         if (
@@ -98,6 +101,7 @@ class ParagraphBuilder:
         text_style: TextStyle | None = None,
         paragraph_style: ParagraphStyle | None = None,
     ) -> DocumentSession:
+        """Append a paragraph whose entire text is one hyperlink."""
         runs = [self._hyperlinks.build_run(text, url)]
         return self.add_linked_paragraph(
             runs,
@@ -114,6 +118,11 @@ class ParagraphBuilder:
         text_style: TextStyle | None = None,
         paragraph_style: ParagraphStyle | None = None,
     ) -> DocumentSession:
+        """Append a paragraph with mixed plain and linked runs.
+
+        A run is a plain string, a ``{text, url}`` mapping, or a ``(text, url)``
+        pair; only runs with a URL become links.
+        """
         if (
             not isinstance(alignment, str)
             or alignment.upper() not in VALID_ALIGNMENTS
@@ -143,6 +152,7 @@ class ParagraphBuilder:
         *,
         style: CaptionStyle | None = None,
     ) -> DocumentSession:
+        """Append a start-aligned table caption (``label - description``)."""
         return self._add_caption("table_caption", label, description, style)
 
     def add_figure_caption(
@@ -152,6 +162,7 @@ class ParagraphBuilder:
         *,
         style: CaptionStyle | None = None,
     ) -> DocumentSession:
+        """Append a centered figure caption (``label - description``)."""
         return self._add_caption("figure_caption", label, description, style)
 
     def _add_caption(

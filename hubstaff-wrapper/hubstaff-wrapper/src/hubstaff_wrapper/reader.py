@@ -1,3 +1,11 @@
+"""Read one task into a self-contained JSON snapshot.
+
+The snapshot combines the task itself with attachment metadata and best-effort
+project, member, and label lookups. Optional enrichment failures degrade to
+null/empty values because the task record alone is still useful; they never
+fail the whole read. The file is written atomically.
+"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -19,6 +27,7 @@ ATTACHMENT_FIELDS = (
 
 
 def _task_payload(payload: Any) -> dict[str, Any]:
+    """Accept either the ``{"task": ...}`` envelope or a bare task object."""
     if isinstance(payload, dict) and isinstance(payload.get("task"), dict):
         return payload["task"]
     if isinstance(payload, dict) and "id" in payload:
@@ -29,6 +38,7 @@ def _task_payload(payload: Any) -> dict[str, Any]:
 def _name_map(
     ids: list[Any], records: list[dict[str, Any]]
 ) -> dict[str, str]:
+    """Map each task ID to its display name, skipping IDs absent from ``records``."""
     by_id = {
         record.get("id"): str(
             record.get("name") or record.get("screen_name") or record.get("email") or ""
@@ -48,6 +58,11 @@ def fetch_task_info(
     timeout: int = 30,
     client: HubstaffClient | None = None,
 ) -> dict[str, Any]:
+    """Resolve a task by display name, build its JSON snapshot, and write it atomically.
+
+    ``field_sources`` records which v1 endpoints supplied each section so
+    consumers can tell an absent project/attachment from a failed lookup.
+    """
     api = client or HubstaffClient(timeout=timeout)
     store = IdMapStore(map_path)
     resolver = NameResolver(api, store)

@@ -31,6 +31,7 @@ VALID_LIST_PRESETS = (
 
 
 def _is_number(value: Any) -> bool:
+    """Accept finite numeric values, excluding booleans."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
@@ -41,6 +42,7 @@ def _validate_number(
     positive: bool = False,
     non_negative: bool = False,
 ) -> None:
+    """Reject non-finite values and optionally enforce a lower bound."""
     if not _is_number(value) or not math.isfinite(value):
         raise GwscliError(f"{name} must be a finite number.")
     if positive and value <= 0:
@@ -50,6 +52,7 @@ def _validate_number(
 
 
 def _validate_color(value: Any, name: str) -> tuple[float, float, float]:
+    """Return a validated RGB triple in the 0..1 range used by Docs colors."""
     if not isinstance(value, (list, tuple)) or len(value) != 3:
         raise GwscliError(f"{name} must be an RGB triple of three numbers.")
     components: list[float] = []
@@ -63,17 +66,26 @@ def _validate_color(value: Any, name: str) -> tuple[float, float, float]:
 
 
 def _validate_bool_or_none(value: Any, name: str) -> None:
+    """Require a boolean or ``None`` for tri-state formatting overrides."""
     if value is not None and not isinstance(value, bool):
         raise GwscliError(f"{name} must be a boolean or None.")
 
 
 def _validate_optional_type(value: Any, expected: type, name: str) -> None:
+    """Require an instance of ``expected`` or ``None``."""
     if value is not None and not isinstance(value, expected):
         raise GwscliError(f"{name} must be a {expected.__name__} or None.")
 
 
 @dataclass(frozen=True)
 class TextStyle:
+    """Optional per-block text overrides.
+
+    ``None`` fields leave the writer default in place. Sizes are points and
+    colors are RGB triples in 0..1. ``font_weight`` requires ``font_family``
+    because Docs stores weight only inside ``weightedFontFamily``.
+    """
+
     font_family: str | None = None
     font_weight: int | None = None
     font_size: float | None = None
@@ -129,6 +141,12 @@ class TextStyle:
 
 @dataclass(frozen=True)
 class ParagraphStyle:
+    """Optional paragraph overrides; lengths are in points.
+
+    ``alignment`` accepts START, CENTER, END, or JUSTIFIED and is normalized
+    to uppercase. ``None`` fields preserve the default alignment and spacing.
+    """
+
     alignment: str | None = None
     indent_first_line: float | None = None
     indent_start: float | None = None
@@ -174,6 +192,8 @@ class ParagraphStyle:
 
 @dataclass(frozen=True)
 class BorderStyle:
+    """Border width (pt), RGB color (0..1), and dash style for a table cell."""
+
     width: float = 0.0
     color: tuple[float, float, float] = (0.0, 0.0, 0.0)
     dash_style: str = "SOLID"
@@ -197,6 +217,13 @@ class BorderStyle:
 
 @dataclass(frozen=True)
 class TableCellStyle:
+    """Optional table-cell overrides.
+
+    ``border`` applies to all four sides before per-side borders; ``None``
+    leaves the base fill/borders untouched, because Docs cannot represent an
+    explicit "no fill" background.
+    """
+
     background_color: tuple[float, float, float] | None = None
     border: BorderStyle | None = None
     border_top: BorderStyle | None = None
@@ -252,6 +279,12 @@ class TableCellStyle:
 
 @dataclass(frozen=True)
 class TableStyle:
+    """Optional text, paragraph, cell, row-height, and pinning overrides.
+
+    ``pin_header_row=None`` keeps the default pinned header; ``False`` leaves
+    header rows unpinned. Header styles apply only when ``header_rows=1``.
+    """
+
     header_text_style: TextStyle | None = None
     body_text_style: TextStyle | None = None
     header_paragraph_style: ParagraphStyle | None = None
@@ -286,6 +319,12 @@ class TableStyle:
 
 @dataclass(frozen=True)
 class CaptionStyle:
+    """Optional caption overrides for the label, description, and paragraph.
+
+    Defaults keep labels bold+italic and descriptions italic; set a field's
+    style to ``False`` explicitly to turn a default emphasis off.
+    """
+
     label_text_style: TextStyle | None = None
     description_text_style: TextStyle | None = None
     paragraph_style: ParagraphStyle | None = None
@@ -303,6 +342,8 @@ class CaptionStyle:
 
 @dataclass(frozen=True)
 class ListStyle:
+    """Optional list bullet preset and per-item text/paragraph overrides."""
+
     preset: str | None = None
     text_style: TextStyle | None = None
     paragraph_style: ParagraphStyle | None = None

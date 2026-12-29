@@ -54,16 +54,25 @@ class DriveTextIO:
             title,
             "--parentId",
             parent_id,
-            "--textContent",
-            text,
-            "--contentMimeType",
-            content_mime_type,
         ]
+        temporary_dir: tempfile.TemporaryDirectory[str] | None = None
+        if len(text.encode("utf-8")) > 64 * 1024:
+            temporary_dir = tempfile.TemporaryDirectory()
+            source_path = Path(temporary_dir.name) / "content"
+            source_path.write_text(text, encoding="utf-8")
+            arguments.extend(["--filePath", str(source_path)])
+        else:
+            arguments.extend(["--textContent", text])
+        arguments.extend(["--contentMimeType", content_mime_type])
         if not convert_to_google_type:
             arguments.append("--disableConversionToGoogleType")
-        payload = self._runner.run_json(
-            arguments, operation="Drive file creation"
-        )
+        try:
+            payload = self._runner.run_json(
+                arguments, operation="Drive file creation"
+            )
+        finally:
+            if temporary_dir is not None:
+                temporary_dir.cleanup()
         return parse_drive_file(payload)
 
     def replace_text_file(
@@ -78,20 +87,30 @@ class DriveTextIO:
         require_non_empty(content_mime_type, "content_mime_type")
         if not isinstance(text, str):
             raise GwscliError("text must be a string.")
-        self._runner.run_json(
-            [
-                self._runner.cli(),
-                "drive",
-                "upload_file_revision",
-                "--fileId",
-                file_id,
-                "--textContent",
-                text,
-                "--contentMimeType",
-                content_mime_type,
-            ],
-            operation="Drive content replacement",
-        )
+        arguments = [
+            self._runner.cli(),
+            "drive",
+            "upload_file_revision",
+            "--fileId",
+            file_id,
+        ]
+        temporary_dir: tempfile.TemporaryDirectory[str] | None = None
+        if len(text.encode("utf-8")) > 64 * 1024:
+            temporary_dir = tempfile.TemporaryDirectory()
+            source_path = Path(temporary_dir.name) / "content"
+            source_path.write_text(text, encoding="utf-8")
+            arguments.extend(["--filePath", str(source_path)])
+        else:
+            arguments.extend(["--textContent", text])
+        arguments.extend(["--contentMimeType", content_mime_type])
+        try:
+            self._runner.run_json(
+                arguments,
+                operation="Drive content replacement",
+            )
+        finally:
+            if temporary_dir is not None:
+                temporary_dir.cleanup()
 
     def download_text(self, file_id: str) -> str:
         """Download a Drive file and decode its bytes as UTF-8 text."""

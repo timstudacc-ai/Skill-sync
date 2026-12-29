@@ -22,7 +22,13 @@ if TYPE_CHECKING:
 
 
 class DocumentBuilder:
-    """Facade orchestrating the structure-specific builders for one session."""
+    """Facade orchestrating the structure-specific builders for one session.
+
+    Each ``add_*`` forwards to the builder that owns that block type
+    (``paragraphs``, ``lists``, ``tables`` or ``images``); the sub-builders are
+    public attributes so callers can target one directly. Page breaks carry no
+    structure-specific validation, so the facade appends them itself.
+    """
 
     def __init__(self, session: DocumentSession) -> None:
         self._session = session

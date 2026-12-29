@@ -29,6 +29,15 @@ class DocumentVerifier:
         self._orphaned_comment_tracker = session.orphaned_comment_tracker
 
     def run(self) -> dict[str, bool]:
+        """Read the document back and return a map of check names to pass/fail.
+
+        Checks cover revision advancement, untouched front matter, generated
+        headings/lists/alignments/captions/tables/page breaks/images/links, and
+        whether body-anchored comments still have rendered anchors. A false
+        ``comments_anchored`` is the expected known limitation after body
+        regeneration; the caller reports it rather than treating the save as
+        failed. Prints the orphan warning to stderr when present.
+        """
         from ..writing_docs import (
             _fetch_resource,
             _resolve_regen_point,
@@ -327,6 +336,11 @@ class DocumentVerifier:
     def _expected_alignments(
         blocks: list[dict[str, Any]],
     ) -> list[tuple[str, str]]:
+        """Return ``(text, expected alignment)`` pairs for blocks that set one.
+
+        Only explicit alignments are checked; defaults come from the image/table
+        writer and are not independently asserted here.
+        """
         expected: list[tuple[str, str]] = []
         for block in blocks:
             kind = block.get("type")
@@ -377,6 +391,7 @@ class DocumentVerifier:
 
     @staticmethod
     def _front_elements(snapshot: Mapping[str, Any], count: int) -> list[Any]:
+        """Return the first ``count`` body elements preserved before regeneration."""
         body = snapshot.get("tabs")
         elements: list[Any] | None = None
         if isinstance(body, list) and body:

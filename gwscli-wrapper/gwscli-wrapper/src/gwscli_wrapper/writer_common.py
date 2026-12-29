@@ -45,6 +45,7 @@ def _clamp_to_segment(elements: Any, start: int, end: int) -> int:
 
 
 def _paragraph_text(paragraph: Any) -> str:
+    """Return the concatenated text-run content of one Docs paragraph."""
     if not isinstance(paragraph, Mapping):
         return ""
     parts: list[str] = []
@@ -58,6 +59,11 @@ def _paragraph_text(paragraph: Any) -> str:
 
 
 def _strip_indices(node: Any) -> Any:
+    """Deep-copy a JSON node without Docs ``startIndex``/``endIndex`` fields.
+
+    Snapshots are compared semantically across saves; indices change after
+    regeneration, so they are removed before comparing front matter.
+    """
     if isinstance(node, Mapping):
         return {
             key: _strip_indices(value)
@@ -72,6 +78,12 @@ def _strip_indices(node: Any) -> Any:
 def _resolve_tab_resource(
     resource: Mapping[str, Any], tab_id: str | None
 ) -> tuple[str | None, Mapping[str, Any]]:
+    """Return ``(tab_id, document_tab)`` for the requested or sole usable tab.
+
+    Multi-tab documents require an explicit ``tab_id`` so regeneration can
+    never silently edit the wrong tab. Legacy responses without ``tabs`` are
+    wrapped in a pseudo-tab; passing ``tab_id`` against one is an error.
+    """
     tabs = resource.get("tabs")
     if isinstance(tabs, list) and tabs:
         usable: list[tuple[str | None, Mapping[str, Any]]] = []
@@ -128,10 +140,12 @@ def _require_session(document: Any) -> Any:
 
 
 def _tab_kwargs(tab_id: str | None) -> dict[str, str]:
+    """Return a ``tabId`` keyword mapping, or an empty one for legacy bodies."""
     return {"tabId": tab_id} if tab_id else {}
 
 
 def _caption_full_text(block: Mapping[str, Any]) -> str:
+    """Return ``"label - description"`` (or the label alone) for a caption block."""
     label = block.get("label", "")
     description = block.get("description", "")
     if description:
@@ -145,7 +159,12 @@ def _hyperlink_runs_text(runs: Any) -> str:
 
 
 def _block_paragraph_specs(block: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Expand one block into one or more plain paragraph insertions."""
+    """Expand one block into one or more plain paragraph insertions.
+
+    Each spec carries the plain text, the Docs named style, and the alignment
+    used by structure and style compilation. Structure requests only need the
+    text; style requests read the rest.
+    """
     kind = block.get("type")
     if kind == "heading":
         return [{"text": str(block["text"]), "style": f"HEADING_{block['level']}", "alignment": None}]

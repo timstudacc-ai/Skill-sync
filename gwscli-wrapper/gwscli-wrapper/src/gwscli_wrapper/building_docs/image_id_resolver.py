@@ -19,6 +19,11 @@ class ImageIdResolver:
         self._executable = executable
 
     def resolve(self, file_payload: Mapping[str, Any]) -> str:
+        """Share the uploaded file as link-readable and return its direct URL.
+
+        Docs fetches inline images by URI, so the Drive file must be readable
+        by the viewer (or by the Docs renderer) before it is inserted.
+        """
         if not isinstance(file_payload, Mapping):
             raise GwscliError("Drive upload payload must be a JSON object.")
         file_id = file_payload.get("id")
@@ -49,6 +54,7 @@ def _run(
     timeout: float,
     executable: str | None,
 ) -> Any:
+    """Run a confirmed mutation and replace auth failures with manual guidance."""
     try:
         return run_gwscli_json(
             arguments,

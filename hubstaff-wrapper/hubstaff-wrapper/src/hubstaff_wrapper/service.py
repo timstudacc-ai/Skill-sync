@@ -1,3 +1,12 @@
+"""High-level task create, update, and comment service.
+
+Every write follows the same two-step contract: build a plan with resolved
+targets and payload, return it in dry-run mode without remote writes, then send
+only when ``dry_run`` is false. Creating a task that fails mid-connection raises
+``UnknownWriteOutcomeError`` rather than retrying, because a retry could
+duplicate the task.
+"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -20,6 +29,8 @@ def _task_payload(payload: Any) -> dict[str, Any]:
 
 
 class HubstaffService:
+    """Resolves names, renders payloads, and performs dry-run-guarded writes."""
+
     def __init__(
         self,
         client: HubstaffClient | None = None,
@@ -36,6 +47,7 @@ class HubstaffService:
     def _create_ids(
         self, task: Task, project_id: int
     ) -> tuple[Any, Any, Any]:
+        """Resolve create-time assignee, label, and follower names once per project."""
         assignee_ids: Any = UNSET
         label_ids: Any = UNSET
         follower_ids: Any = UNSET
@@ -52,6 +64,7 @@ class HubstaffService:
         return assignee_ids, label_ids, follower_ids
 
     def build_create(self, task: Task) -> dict[str, Any]:
+        """Resolve the target project/list and render the create payload without writing."""
         if not isinstance(task, Task):
             raise ValidationError("task must be a Task instance")
         if task.project_name is UNSET or task.project_name is None:
@@ -78,6 +91,7 @@ class HubstaffService:
         return {"target": target, "payload": payload}
 
     def create_task(self, task: Task, *, dry_run: bool = False) -> dict[str, Any]:
+        """Create a task unless ``dry_run``; cache the new task ID on success."""
         plan = self.build_create(task)
         if dry_run:
             plan["changed"] = True
@@ -109,6 +123,7 @@ class HubstaffService:
     def _project_id_for_task(
         self, task: dict[str, Any], subject: str
     ) -> int | None:
+        """Find the project ID from the task's list, then the cached task entry."""
         list_obj = task.get("list")
         if isinstance(list_obj, dict) and isinstance(list_obj.get("project_id"), int):
             return list_obj["project_id"]
@@ -123,6 +138,7 @@ class HubstaffService:
     def _update_ids(
         self, patch: TaskPatch, project_id: int | None
     ) -> tuple[Any, Any]:
+        """Resolve assignee/label names, treating explicit ``None`` as an empty list."""
         assignee_ids: Any = UNSET
         label_ids: Any = UNSET
         if patch.assignees is not UNSET:
@@ -153,6 +169,11 @@ class HubstaffService:
         project_name: str | None = None,
         dry_run: bool = False,
     ) -> dict[str, Any]:
+        """Fetch the task fresh, render a changed-only patch, and apply it unless dry-run.
+
+        The fresh read is required because v1 has no lock version; a subject
+        change invalidates the old cache key before the new subject is cached.
+        """
         if not isinstance(patch, TaskPatch):
             raise ValidationError("patch must be a TaskPatch instance")
         resolved = self.resolver.resolve_task(
@@ -203,6 +224,7 @@ class HubstaffService:
         project_name: str | None = None,
         dry_run: bool = False,
     ) -> dict[str, Any]:
+        """Append a plain-text comment to a task unless ``dry_run``."""
         payload = self.renderer.render_comment(text)
         resolved = self.resolver.resolve_task(
             task_display_name, project_name=project_name

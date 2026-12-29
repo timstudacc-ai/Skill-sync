@@ -27,6 +27,7 @@ class TableWriter:
         block: Mapping[str, Any],
         location: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
+        """Build the empty ``insertTable`` request sized for this block."""
         if block.get("type") != "table":
             return []
         header_rows = self._header_rows(block)
@@ -56,6 +57,13 @@ class TableWriter:
         tab_id: str | None,
         usable_width_pt: float | None,
     ) -> None:
+        """Compile cell text inserts and table/cell/paragraph style requests.
+
+        Mutates ``table_fill`` and ``table_styles`` in place; the caller orders
+        inserts highest index first so earlier insertions cannot shift later
+        cell targets. Column widths default to an even split of the usable page
+        width when the block gives no explicit widths.
+        """
         if block.get("type") != "table":
             return
         table = table_element.get("table")
@@ -292,6 +300,7 @@ class TableWriter:
 
     @staticmethod
     def _header_rows(block: Mapping[str, Any]) -> int:
+        """Return 0 or 1 header rows; legacy blocks with no key default to 1."""
         header_rows = block.get("header_rows", 1)
         if header_rows not in (0, 1) or isinstance(header_rows, bool):
             raise GwscliError("header_rows must be 0 or 1.")
@@ -301,6 +310,12 @@ class TableWriter:
     def _cell_paragraph_ranges(
         table: Mapping[str, Any]
     ) -> list[list[tuple[int, int]]]:
+        """Extract each cell's first-paragraph text range from a read-back table.
+
+        Every newly inserted Docs cell contains one paragraph; its range is the
+        insertion target for cell text and styles. A missing paragraph means the
+        read-back shape diverged and is a hard error.
+        """
         grid: list[list[tuple[int, int]]] = []
         for row in table.get("tableRows", []) or []:
             if not isinstance(row, Mapping):
@@ -328,6 +343,7 @@ class TableWriter:
 
     @staticmethod
     def _opaque_border(width_pt: float) -> dict[str, Any]:
+        """Return a solid black border; default table borders stay visible."""
         return {
             "color": {"color": {"rgbColor": dict(BLACK_RGB)}},
             "width": {"magnitude": width_pt, "unit": "PT"},

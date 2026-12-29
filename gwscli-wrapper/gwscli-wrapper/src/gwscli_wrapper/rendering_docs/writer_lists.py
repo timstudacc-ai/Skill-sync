@@ -24,6 +24,11 @@ class ListWriter:
     def normalize_items(
         self, items: Sequence[Any], *, ordered: bool
     ) -> list[dict[str, str]]:
+        """Validate list items into ``{"text", "suffix"}`` records.
+
+        ``suffix`` exists so a caller can append punctuation to an item's text
+        without it becoming part of the linked/plain run structure.
+        """
         if not isinstance(items, (list, tuple)) or not items:
             raise GwscliError("list items must be a non-empty list.")
         normalized: list[dict[str, str]] = []
@@ -50,9 +55,11 @@ class ListWriter:
         block: Mapping[str, Any],
         location: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
+        """Build inserts for a plain list; each item goes in at the same index."""
         inserts: list[dict[str, Any]] = []
         kind = block.get("type")
         if kind in ("bullet_list", "numbered_list"):
+            # Reversed insertion preserves the original item order.
             for spec in reversed(_block_paragraph_specs(block)):
                 inserts.append(
                     {"insertText": {"location": dict(location), "text": spec["text"] + "\n"}}
@@ -65,6 +72,7 @@ class ListWriter:
         ranges: Sequence[tuple[int, int]],
         tab_kwargs: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
+        """Apply bullet/number preset, paragraph overrides, and text overrides per item."""
         kind = block.get("type")
         style = block.get("style")
         if style is not None and style.preset is not None:

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 
 def _paragraph_has_page_break(element: Any) -> bool:
+    """Return True when a body element is a paragraph containing a page break."""
     if not isinstance(element, Mapping) or "paragraph" not in element:
         return False
     paragraph = element.get("paragraph")
@@ -35,6 +36,7 @@ def _paragraph_has_page_break(element: Any) -> bool:
 
 
 def _paragraph_has_inline_object(element: Any) -> bool:
+    """Return True when a body element is a paragraph carrying an inline image."""
     if not isinstance(element, Mapping) or "paragraph" not in element:
         return False
     paragraph = element.get("paragraph")
@@ -62,7 +64,12 @@ class DocumentRenderer:
         marker_pos: int,
         marker_index: int,
     ) -> list[dict[str, Any]]:
-        """Return the single delete request for the regenerated region."""
+        """Return the single delete request for the regenerated region.
+
+        Refuses to delete anything before the regeneration marker. A trailing
+        section break is left in place because deleting it can merge away the
+        preserved front matter; the preceding paragraph newline is also kept.
+        """
         if marker_index < 1:
             raise GwscliError(
                 "Refusing to delete content before the regeneration marker."
@@ -169,7 +176,9 @@ class DocumentRenderer:
 
         Returns (style_requests, table_fill_requests). Table fill requests are
         sorted highest index first so cell text insertion does not shift later
-        targets in the same batch.
+        targets in the same batch. Elements are matched in document order with
+        a monotonic cursor because Docs only sets indices; text-identical
+        paragraphs elsewhere in the body must not match.
         """
         style_requests: list[dict[str, Any]] = []
         table_fill: list[dict[str, Any]] = []
@@ -330,6 +339,11 @@ class DocumentRenderer:
         return style_requests + table_styles, table_fill
 
     def _skeleton_groups(self) -> list[tuple[str, Any]]:
+        """Group consecutive text blocks so one insert covers a run of text.
+
+        Tables, images, and page breaks are structural and stay in their own
+        groups; ``compile_insert`` emits groups in reverse order.
+        """
         groups: list[tuple[str, Any]] = []
         text_parts: list[str] = []
 

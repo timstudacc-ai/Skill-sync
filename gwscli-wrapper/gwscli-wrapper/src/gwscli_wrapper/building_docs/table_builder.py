@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 
 def _check_style(value: Any, expected: type, name: str) -> None:
+    """Reject style arguments of the wrong value-object type."""
     if value is not None and not isinstance(value, expected):
         raise GwscliError(
             f"{name} must be a {expected.__name__} or None."
@@ -36,6 +37,12 @@ class TableBuilder:
         header_rows: int = 1,
         first_column_text_style: TextStyle | None = None,
     ) -> DocumentSession:
+        """Append a table block with optional header row, widths, and styles.
+
+        ``header_rows=0`` creates a headerless table: ``headers`` must be empty
+        and every row (including the first) is treated as body content.
+        ``first_column_text_style`` merges onto first-column text runs.
+        """
         if (
             not isinstance(header_rows, int)
             or isinstance(header_rows, bool)

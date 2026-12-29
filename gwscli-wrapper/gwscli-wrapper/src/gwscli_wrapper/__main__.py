@@ -11,6 +11,12 @@ from . import GwscliError, read_document, read_spreadsheet
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the read-only CLI; return 0 on success or 1 on read/write errors.
+
+    Docs-only flags are rejected for Sheets before any subprocess call. With
+    ``--output`` the Markdown is written atomically through a text write and the
+    destination is reported on stderr; otherwise stdout receives the result.
+    """
     parser = argparse.ArgumentParser(prog="gwscli_wrapper")
     parser.add_argument("--document-type", choices=("docs", "sheets"), required=True)
     parser.add_argument(

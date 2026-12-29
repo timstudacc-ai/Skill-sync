@@ -1,3 +1,9 @@
+"""Load and refresh the Hubstaff access token without starting a login flow.
+
+Tokens are never logged. Environment credentials take precedence so a caller
+can inject a token without touching the Hubstaff CLI config on disk.
+"""
+
 from __future__ import annotations
 
 import os
@@ -14,12 +20,18 @@ REFRESH_TIMEOUT_SECONDS = 30
 
 
 def _default_config_path() -> Path:
+    """Return the Hubstaff CLI config path, honoring XDG_CONFIG_HOME."""
     base = os.environ.get("XDG_CONFIG_HOME")
     root = Path(base) if base else Path.home() / ".config"
     return root / "hubstaff" / "config.toml"
 
 
 def _read_credentials(path: Path) -> tuple[str, float | None]:
+    """Return ``(access_token, expires_at)`` from the Hubstaff CLI config.
+
+    ``expires_at`` is ``None`` when the config does not record one; callers
+    then treat the token as usable without refreshing it.
+    """
     if not path.is_file():
         raise AuthError(
             f"No Hubstaff access token found. Set HUBSTAFF_ACCESS_TOKEN or run "
@@ -56,8 +68,15 @@ def refresh_access_token(
     *,
     timeout: int = REFRESH_TIMEOUT_SECONDS,
 ) -> None:
+    """Refresh the stored token by running ``hubstaff check``.
+
+    Raises ``AuthError`` with manual recovery steps when the CLI is missing,
+    times out, or exits non-zero. The wrapper never opens an interactive
+    login flow, so this is the only refresh path.
+    """
     path = Path(config_path) if config_path else _default_config_path()
     env = os.environ.copy()
+    # The CLI writes back to its config file; a stale env token would mask the refresh.
     env.pop("HUBSTAFF_ACCESS_TOKEN", None)
     try:
         completed = subprocess.run(
@@ -97,6 +116,11 @@ def load_access_token(
     now: float | None = None,
     timeout: int = REFRESH_TIMEOUT_SECONDS,
 ) -> str:
+    """Return a usable access token, refreshing the stored one only if expired.
+
+    ``HUBSTAFF_ACCESS_TOKEN`` short-circuits config reads and is never
+    refreshed. ``now`` lets callers and tests evaluate expiry deterministically.
+    """
     env_token = (os.environ.get("HUBSTAFF_ACCESS_TOKEN") or "").strip()
     if env_token:
         return env_token

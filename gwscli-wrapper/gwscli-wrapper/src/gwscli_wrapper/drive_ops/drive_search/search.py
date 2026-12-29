@@ -66,7 +66,7 @@ class DriveSearch:
                 raise GwscliError(
                     "Unexpected Drive search response: expected a JSON object."
                 )
-            entries = payload.get("files")
+            entries = payload.get("files", [])
             if not isinstance(entries, list):
                 raise GwscliError(
                     "Unexpected Drive search response: missing 'files' list."

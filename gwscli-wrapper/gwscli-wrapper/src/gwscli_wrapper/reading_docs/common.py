@@ -11,7 +11,7 @@ from ..confirmation import ALLOW_ONCE_INPUT
 
 
 class GwscliError(RuntimeError):
-    """Raised when a gwscli read cannot be completed or parsed."""
+    """Raised when a gwscli wrapper operation cannot be completed or parsed."""
 
 
 def run_gwscli_json(
@@ -22,7 +22,13 @@ def run_gwscli_json(
     executable: str | None = None,
     confirm: bool = False,
 ) -> Any:
-    """Run a read command without a shell and decode its JSON response."""
+    """Run one gwscli command without a shell and decode its JSON response.
+
+    The executable defaults to ``gwscli`` on PATH; ``executable`` lets callers
+    and tests pin a different binary. ``confirm`` feeds ``ALLOW_ONCE`` to the
+    stdin prompt used by gwscli mutations. Timeouts, non-zero exits, and
+    invalid JSON become ``GwscliError``.
+    """
     if timeout <= 0:
         raise GwscliError("timeout must be greater than zero.")
 

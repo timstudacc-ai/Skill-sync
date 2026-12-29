@@ -25,6 +25,11 @@ class ImageLoader:
         self._executable = executable
 
     def load(self, path: str, name: str) -> Mapping[str, Any]:
+        """Upload one local image to Drive without converting it to a Google type.
+
+        Conversion is disabled so the Drive file stays a binary image that
+        Docs can fetch by a direct download URL.
+        """
         mime = _mime_for_path(path)
         payload = _run(
             [
@@ -48,6 +53,7 @@ class ImageLoader:
 
 
 def _mime_for_path(path: str) -> str:
+    """Map a supported image extension to its MIME type or fail clearly."""
     mime = _MIME_BY_EXTENSION.get(Path(path).suffix.lower())
     if mime is None:
         raise GwscliError(
@@ -64,6 +70,7 @@ def _run(
     timeout: float,
     executable: str | None,
 ) -> Any:
+    """Run a confirmed upload and replace auth failures with manual guidance."""
     try:
         return run_gwscli_json(
             arguments,

@@ -1,3 +1,5 @@
+"""Reader CLI: resolve one Hubstaff task and write its JSON snapshot."""
+
 from __future__ import annotations
 
 import argparse
@@ -8,6 +10,7 @@ from .reader import fetch_task_info
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the reader argument parser."""
     parser = argparse.ArgumentParser(
         prog="hubstaff-wrapper",
         description="Read a Hubstaff Tasks API v1 task into a JSON file",
@@ -21,6 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the reader; return 0 on success or 1 with an error on stderr."""
     args = build_parser().parse_args(argv)
     try:
         fetch_task_info(

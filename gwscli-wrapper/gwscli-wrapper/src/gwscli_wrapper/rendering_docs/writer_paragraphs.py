@@ -41,7 +41,13 @@ class ParagraphWriter:
         end: int,
         tab_kwargs: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
-        """Return style requests for one heading/paragraph/caption element."""
+        """Return style requests for one heading/paragraph/caption element.
+
+        Captions split the label and description runs so the label keeps the
+        bold+italic default and only the description gets italics, unless a
+        ``CaptionStyle`` overrides them. Hyperlink paragraphs add link requests
+        after the text-style pass.
+        """
         text_end = max(start, end - 1)
         requests: list[dict[str, Any]] = []
         spec = _block_paragraph_specs(block)[0]
@@ -201,6 +207,7 @@ class ParagraphWriter:
 
 
 def tab_kwargs_for(tab_id: str | None) -> dict[str, str]:
+    """Expose tab kwargs for callers that build requests alongside this module."""
     return _tab_kwargs(tab_id)
 
 

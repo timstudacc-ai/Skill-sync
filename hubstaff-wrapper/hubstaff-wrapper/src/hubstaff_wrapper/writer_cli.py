@@ -1,3 +1,10 @@
+"""Writer CLI: strict JSON input, dry-run output, and gated task mutations.
+
+Input files are validated before a service instance is built, so malformed
+requests fail without touching the network. Without ``--apply`` every command
+prints the resolved target and payload only.
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -15,6 +22,7 @@ from .service import HubstaffService
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    """Build the create/update/comment subcommand parser."""
     parser = argparse.ArgumentParser(
         prog="hubstaff-wrapper-writer",
         description="Create, update, and comment on Hubstaff Tasks API v1 tasks",
@@ -45,6 +53,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run one writer subcommand; print result JSON or exit 1 on wrapper errors."""
     args = _build_parser().parse_args(argv)
     dry_run = not args.apply
     try:

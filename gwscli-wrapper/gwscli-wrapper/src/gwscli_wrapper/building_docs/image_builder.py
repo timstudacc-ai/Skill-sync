@@ -45,6 +45,12 @@ class ImageBuilder:
         dpi: float | None = None,
         alignment: str = "CENTER",
     ) -> DocumentSession:
+        """Upload and share one local image, then append an image block.
+
+        Unlike other builder methods this performs a Drive upload and public
+        link sharing immediately; ``save()`` only inserts the resolved URI.
+        Width defaults to the document's usable page width when not given.
+        """
         if not isinstance(path, str) or not path.strip():
             raise GwscliError("image path must be a non-empty string.")
         resolved_name = self._resolve_name(path, name)
@@ -80,6 +86,7 @@ class ImageBuilder:
 
     @staticmethod
     def _resolve_name(path: str, name: str | None) -> str:
+        """Default the Drive upload title to the source file's basename."""
         if name is None:
             return Path(path).name
         if not isinstance(name, str) or not name.strip():

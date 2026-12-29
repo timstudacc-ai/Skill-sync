@@ -76,10 +76,12 @@ class DocumentSession:
 
     @property
     def tracked_comments(self) -> list[dict[str, Any]]:
+        """Body-anchored comments recorded before the latest save."""
         return self.orphaned_comment_tracker.tracked_comments
 
     @property
     def orphaned_comments(self) -> list[dict[str, Any]]:
+        """Tracked comments that lost their rendered anchor during the latest save."""
         return self.orphaned_comment_tracker.orphaned_comments
 
     def __repr__(self) -> str:
@@ -145,6 +147,12 @@ class DocumentSession:
     def _refresh(
         self, *, resolve_marker: bool = True, include_comments: bool = False
     ) -> tuple[Mapping[str, Any], list[Any], int, int]:
+        """Re-read the document and return ``(resource, elements, pos, start)``.
+
+        ``resolve_marker=False`` reuses the saved regeneration point because
+        after the delete the marker paragraph still exists at the same element
+        position but its body indices have shifted.
+        """
         payload = _fetch_resource(
             self.document_id,
             timeout=self.timeout,
@@ -178,7 +186,19 @@ class DocumentSession:
         return resource, elements, pos, start
 
     def save(self) -> dict[str, Any]:
-        """Regenerate the document body from section 1 onward in place."""
+        """Regenerate the document body from section 1 onward in place.
+
+        Runs in stages because Docs update batches cannot be one transaction:
+        delete+skeleton insert, optional table-fill, then style/formatting
+        requests. Each stage re-reads the document and sends its own
+        ``requiredRevisionId`` so a concurrent edit fails the batch instead of
+        applying to shifted indices. A failure in a later stage is raised; the
+        caller must inspect the live document rather than blindly retrying.
+
+        Returns ``document_id``, ``revision_id``, ``orphaned_comments``, and an
+        optional ``comment_warning``. Body-anchored reviewer comments are read
+        before the delete and re-checked after the final format pass.
+        """
         if not self.blocks:
             raise GwscliError("No report blocks were added; nothing to save.")
 
@@ -199,6 +219,8 @@ class DocumentSession:
             revision_id=revision_id,
         )
 
+        # Formatting targets are located by read-back content and indices, so
+        # the document must be re-read after the skeleton changes it.
         resource_after_insert, elements_after_insert, pos_after_insert, _ = (
             self._refresh(resolve_marker=False, include_comments=True)
         )
@@ -207,6 +229,7 @@ class DocumentSession:
             elements_after_insert, pos_after_insert
         )
         if table_fill:
+            # Fill cells before styling so a re-read measures the final text.
             _run_update(
                 self,
                 table_fill,
@@ -262,15 +285,18 @@ class DocumentSession:
         return result
 
     def verify(self) -> dict[str, bool]:
+        """Read the document back and return the verifier's check map."""
         return DocumentVerifier(self).run()
 
 
 def _resource_revision(resource: Mapping[str, Any] | Any) -> str | None:
+    """Extract a string ``revisionId`` for optimistic concurrency control."""
     revision = resource.get("revisionId") if isinstance(resource, Mapping) else None
     return revision if isinstance(revision, str) else None
 
 
 def _top_level_text(element: Mapping[str, Any]) -> str:
+    """Return the visible paragraph text of a top-level body element."""
     paragraph = element.get("paragraph")
     if not isinstance(paragraph, Mapping):
         return ""
@@ -281,6 +307,12 @@ def _resolve_regen_point(
     elements: list[Any],
     start_marker: str | None,
 ) -> tuple[int, int]:
+    """Return ``(element_position, start_index)`` where regeneration begins.
+
+    With ``start_marker``, the first top-level paragraph whose trimmed text
+    starts with it wins. Without one, the first top-level HEADING_1 is used;
+    failure is explicit rather than falling back to the document start.
+    """
     if start_marker is not None:
         if not start_marker.strip():
             raise GwscliError("start_marker must be a non-empty string.")
@@ -324,6 +356,7 @@ def _resolve_regen_point(
 
 
 def _usable_width(document_tab: Mapping[str, Any]) -> float | None:
+    """Return page width minus left/right margins in points, or ``None`` if unknown."""
     style = document_tab.get("documentStyle")
     if not isinstance(style, Mapping):
         return None
@@ -353,6 +386,7 @@ def _fetch_resource(
     executable: str | None,
     include_comments: bool = False,
 ) -> Any:
+    """Read a document payload, replacing auth failures with manual guidance."""
     arguments = ["docs", "read_doc", "--documentId", document_id]
     if include_comments:
         arguments.append("--commentsIncluded")
@@ -376,6 +410,12 @@ def _run_update(
     operation: str,
     revision_id: str | None,
 ) -> Any:
+    """Send one ``docs update_doc`` batch, optionally pinned to a revision.
+
+    Each request is passed as its own ``--requests`` argument, stdin receives
+    the gwscli confirmation token, and auth-looking failures get guidance.
+    Returns the decoded response; raises ``GwscliError`` on any failure.
+    """
     if not requests:
         return None
     try:
@@ -433,6 +473,7 @@ def _run_update(
 
 
 def _load_build_function(script_path: str) -> Any:
+    """Import a report script by path and return its callable ``build(document)``."""
     from pathlib import Path as _Path
 
     path = _Path(script_path)
@@ -454,6 +495,11 @@ def _load_build_function(script_path: str) -> Any:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the writer entry point: open, load script, build, save, verify.
+
+    Returns 0 only when the save and every verification check succeed; write
+    failures and failed checks print to stderr and return 1.
+    """
     parser = argparse.ArgumentParser(prog="document_writer")
     parser.add_argument("--document-id", required=True)
     parser.add_argument("--script", required=True)

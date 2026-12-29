@@ -9,7 +9,13 @@ from .common import GwscliError, run_gwscli_json
 
 
 def parse_spreadsheet(payload: Any) -> str:
-    """Convert either supported gwscli Sheets response shape to Markdown."""
+    """Convert either supported gwscli Sheets response shape to Markdown.
+
+    Accepts a ranged ``values`` response or a full ``content.sheets`` grid
+    response. Formatting metadata is ignored; grid cells prefer their formatted
+    display value over raw typed values. A full response with no sheets raises
+    rather than returning empty output.
+    """
     if not isinstance(payload, Mapping):
         raise GwscliError("Unexpected Sheets response: expected a JSON object.")
 
@@ -88,7 +94,12 @@ def read_spreadsheet(
     timeout: float = 30,
     executable: str | None = None,
 ) -> str:
-    """Read a Google Sheet by ID, optionally limiting the read to a range."""
+    """Read a Google Sheet by ID, optionally limiting the read to a range.
+
+    Without a range the wrapper requests a full spreadsheet with grid data;
+    with one it uses the lighter values endpoint. Both are read-only gwscli
+    calls.
+    """
     if not isinstance(spreadsheet_id, str) or not spreadsheet_id.strip():
         raise GwscliError("spreadsheet_id must be a non-empty string.")
     if range_name is not None and (
@@ -126,6 +137,7 @@ def read_spreadsheet(
 
 
 def _parse_values_response(payload: Mapping[str, Any]) -> str:
+    """Render a ranged Sheets ``range``/``values`` response as one table."""
     values = payload.get("values")
     if not isinstance(values, list) or not all(isinstance(row, list) for row in values):
         raise GwscliError(
@@ -145,6 +157,7 @@ def _parse_values_response(payload: Mapping[str, Any]) -> str:
 
 
 def _grid_cell_value(cell: Any) -> str:
+    """Extract display text from a grid cell, preferring the formatted value."""
     if not isinstance(cell, Mapping):
         raise GwscliError(
             "Unexpected Sheets response: each grid cell must be an object."
@@ -166,6 +179,7 @@ def _grid_cell_value(cell: Any) -> str:
 
 
 def _plain_value(value: Any) -> str:
+    """Normalize line endings and escape Markdown table cell characters."""
     if value is None:
         return ""
     if isinstance(value, (str, int, float, bool)):
@@ -175,6 +189,7 @@ def _plain_value(value: Any) -> str:
 
 
 def _render_table(rows: list[list[str]]) -> str:
+    """Render rows as a Markdown table, padding short rows to the widest one."""
     if not rows:
         return ""
     column_count = max((len(row) for row in rows), default=0)

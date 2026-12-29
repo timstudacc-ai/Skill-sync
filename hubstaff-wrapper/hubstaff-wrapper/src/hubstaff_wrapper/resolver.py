@@ -1,3 +1,11 @@
+"""Resolve human-readable names to numeric Hubstaff Tasks v1 IDs.
+
+Resolution is exact after trimming and NFC normalization; there is no fuzzy
+matching. Cached IDs are revalidated with a fresh GET before use, and stale
+entries (400/403/404, renamed resources) are invalidated and re-resolved.
+Ambiguous names raise ``AmbiguousNameError`` and are never cached.
+"""
+
 from __future__ import annotations
 
 from typing import Any, Iterable
@@ -8,6 +16,8 @@ from .maps import IdMapStore, normalize_name
 
 
 class NameResolver:
+    """Maps project, task, list, member, and label names to v1 records."""
+
     def __init__(self, client: HubstaffClient, store: IdMapStore) -> None:
         self.client = client
         self.store = store
@@ -20,6 +30,12 @@ class NameResolver:
     def resolve_project(
         self, project_name: str, *, include_archived: bool = False
     ) -> dict[str, Any]:
+        """Return the unique project record with an exact normalized name.
+
+        Cached entries are verified individually; if none survives, the
+        active (and optionally archived) project list is scanned and the
+        winner is cached.
+        """
         wanted = self._require_name(project_name, "project_name")
         cached_matches: list[dict[str, Any]] = []
         for entry in self.store.find_projects(project_name):
@@ -77,6 +93,12 @@ class NameResolver:
     def resolve_task(
         self, subject: str, *, project_name: str | None = None
     ) -> dict[str, Any]:
+        """Return the unique task whose ``subject`` matches exactly.
+
+        Passing ``project_name`` narrows both cache validation and the fallback
+        scan to that project, which is required when two projects reuse a task
+        title. A single match is cached under its current subject.
+        """
         wanted = self._require_name(subject, "task_display_name")
         project_filter: int | None = None
         if project_name is not None:
@@ -158,6 +180,7 @@ class NameResolver:
 
     @staticmethod
     def _task_project_id(task: dict[str, Any], fallback: Any) -> int | None:
+        """Prefer the task's embedded list project; fall back to the cache row."""
         list_obj = task.get("list")
         if isinstance(list_obj, dict) and isinstance(list_obj.get("project_id"), int):
             return list_obj["project_id"]
@@ -167,6 +190,7 @@ class NameResolver:
 
     @staticmethod
     def _candidate(task: dict[str, Any], project_id: int) -> dict[str, Any]:
+        """Shape one ambiguous-match row for the error message and caller."""
         return {
             "id": task.get("id"),
             "subject": task.get("subject"),
@@ -176,6 +200,7 @@ class NameResolver:
     def resolve_list(
         self, project_id: int, list_name: str, *, include_done: bool = False
     ) -> dict[str, Any]:
+        """Return the unique list in a project; done-type lists are excluded by default."""
         wanted = self._require_name(list_name, "list_name")
         lists = self.client.list_project_lists(project_id)
         matches = [
@@ -195,6 +220,11 @@ class NameResolver:
     def resolve_member_ids(
         self, project_id: int, names: Iterable[str] | None
     ) -> list[int]:
+        """Resolve member names (or emails/screen names) to unique project member IDs.
+
+        Duplicate resolved IDs are collapsed so listing the same person twice
+        does not send duplicate IDs in the payload.
+        """
         if names is None:
             return []
         requested = list(names)
@@ -230,6 +260,7 @@ class NameResolver:
     def resolve_label_ids(
         self, project_id: int, names: Iterable[str] | None
     ) -> list[int]:
+        """Resolve exact project label names to unique label IDs."""
         if names is None:
             return []
         requested = list(names)
