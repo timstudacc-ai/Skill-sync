@@ -36,29 +36,78 @@ The package is a Python project with console scripts.
 - A local project memory root containing `memory-bank/` and `artifacts/` as
   real directories. Neither may be missing or a symlink.
 
-Install `gwscli-wrapper` and `nlm-llm-wiki` editable into one shared virtual
-environment so `nlm_llm_wiki` can import `gwscli_wrapper`. From the repository
-root:
+Use `run.sh` from this directory as the stable entry point. It resolves the
+skill directory even through a symlink, creates `.venv` automatically when it
+is missing, installs both `gwscli-wrapper` (from the sibling checkout) and
+`nlm-llm-wiki` editable so `gwscli_wrapper` source changes are reflected
+immediately, and repairs stale absolute paths in `.venv` after the skill
+directory moves:
 
 ```bash
-python3 -m venv nlm-llm-wiki/.venv
-source nlm-llm-wiki/.venv/bin/activate
-python -m pip install -e ./gwscli-wrapper/gwscli-wrapper -e ./nlm-llm-wiki
-```
-
-The editable install exposes `nlm_llm_wiki_init`, `nlm_llm_wiki_update`, and
-`nlm_llm_wiki_insert`. Without activation, call the venv console scripts
-directly, for example:
-
-```bash
-nlm-llm-wiki/.venv/bin/nlm_llm_wiki_update \
+./run.sh update \
   --local_path "/path/to/project-memory" \
   --project_name "example-project"
+./run.sh init --local_path "/path/to/project-memory" --project_name "example-project"
+./run.sh insert \
+  --local_path "/path/to/project-memory" \
+  --project_name "example-project" \
+  --notebook_id "NOTEBOOK_ID"
+./run.sh python -c "import nlm_llm_wiki, gwscli_wrapper; print(nlm_llm_wiki.__file__)"
+./run.sh pip list
 ```
 
-Installation is not performed automatically. At the time of writing, the
-shared `.venv` did not exist in this checkout and the package tests had not
-been executed.
+`init`, `update`, `insert`, `python`, `pip`, and `help` are the supported
+subcommands; `./run.sh help` lists them. Prefer the launcher over calling
+`.venv/bin/...` directly: moving or renaming the skill directory invalidates
+the venv's shebangs and editable `.pth` files, and `run.sh` repairs them. If
+`gwscli-wrapper` is not located in a sibling directory, set
+`NLM_LLM_WIKI_GWSCLI_WRAPPER` to the wrapper checkout path.
+
+The editable install also exposes `nlm_llm_wiki_init`, `nlm_llm_wiki_update`,
+and `nlm_llm_wiki_insert` as console scripts. To create or rebuild the
+environment manually:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ../gwscli-wrapper/gwscli-wrapper -e .
+```
+
+At the time of writing, the package tests had not been executed.
+
+## Garbage validation (mandatory before every command)
+
+The wrapper replicates every supported file under `memory-bank/` and
+`artifacts/`. Anything left there becomes a Drive file and NotebookLM source,
+so the local project memory root must be cleaned before every `init`, `update`,
+or `insert`.
+
+1. List every file under `memory-bank/` and `artifacts/`, including nested
+   directories. Briefly inspect names and read just enough content to classify
+   each file; do not paste whole files into chat.
+2. Flag garbage that is not project memory:
+   - documentation unrelated to this project, such as vendor API references,
+     third-party manuals, or downloaded web pages;
+   - temporary files, scratch notes, logs, caches, editor backups, and
+     generated temporary outputs;
+   - todo lists, task lists, and backlog scratch files (for example
+     `TODO.md`, `todo.txt`), unless the user explicitly says the list is part
+     of the project memory.
+3. Keep project memory files: project overview, architecture and design notes,
+   decisions, constraints, plans, project artifacts, and `INDEX.md` indexes.
+   If a file's role is ambiguous, ask the user before moving it; do not guess
+   and do not delete anything.
+4. Move flagged files out of the project memory root, preserving their
+   relative paths under a sibling quarantine directory such as
+   `<parent>/<local-path-name>-garbage/`. Use a timestamped or unique suffix
+   instead of overwriting an existing quarantine entry. Never move or delete
+   files outside `memory-bank/` and `artifacts/`.
+5. Re-scan `memory-bank/` and `artifacts/` to confirm only project memory
+   remains, then run the wrapper command against that clean root. Report to
+   the user which files were moved and where they went.
+
+The wrapper does not filter filenames or file content; this validation step is
+the agent's responsibility, and the wrapper operations must only be run after
+the root is clean.
 
 ## Commands and arguments
 
@@ -414,7 +463,11 @@ Preflight runs before any remote write for all three commands. It checks that
   not copy them into local project files.
 - Local project memory is the source of truth. The wrapper never writes local
   files, never edits local `INDEX.md`, and generates no wiki pages, schema
-  documents, logs, or other artifacts.
+  documents, logs, or other artifacts. Before a wrapper command, the agent runs
+  garbage validation and moves flagged files outside the project memory root;
+  the wrapper itself never performs those moves.
+- Never delete garbage files. Move them to the quarantine directory outside the
+  project memory root so the user can inspect or restore them.
 - Do not extend the layer with unlisted operations, notebooks unrelated to the
   project, custom topics, or generated content. If Drive or NotebookLM state
   is ambiguous (duplicate titles, multiple matching notebooks), stop and ask
