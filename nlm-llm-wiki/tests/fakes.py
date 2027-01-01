@@ -38,6 +38,8 @@ class FakeDrive:
         self.files: dict[str, DriveFile] = {}
         self.contents: dict[str, str] = {}
         self.binary_uploads: list[tuple[str, Path]] = []
+        self.text_replace_calls: list[tuple[str, str]] = []
+        self.binary_replace_calls: list[str] = []
         self.trashed: set[str] = set()
         self.auth_error: Exception | None = None
         self.fail_create_titles: set[str] = set()
@@ -168,6 +170,7 @@ class FakeDrive:
         text: str,
         content_mime_type: str,
     ) -> None:
+        self.text_replace_calls.append((file_id, text))
         self.contents[file_id] = text
 
     def replace_binary_file(
@@ -177,6 +180,7 @@ class FakeDrive:
         source_path: Path,
         content_mime_type: str,
     ) -> None:
+        self.binary_replace_calls.append(file_id)
         self.binary_uploads.append((file_id, Path(source_path)))
 
     def download_text(self, file_id: str) -> str:

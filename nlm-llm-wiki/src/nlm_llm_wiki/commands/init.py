@@ -11,7 +11,12 @@ from ..domain.models import DriveFile, NotebookRef
 from ..domain.naming import LAYER_ROOT_TITLE, project_notebook_title
 from ..notebooks.source_registry import SourceRegistry
 from ..reporting import OperationReport
-from ._common import apply_drive_action, drive_call, validate_and_scan
+from ._common import (
+    build_source_registry,
+    drive_call,
+    replicate_files,
+    validate_and_scan,
+)
 
 
 class InitOperation:
@@ -103,7 +108,10 @@ class InitOperation:
         `override` the existing folder, folder IDs, and documentation notebook
         IDs are preserved and the missing parts are repaired. Mapping is
         created or replaced in place after files replicate and the project
-        notebook syncs. Documentation notebooks are never synced here.
+        notebook syncs. `override` ignores matching file hashes and forces
+        every supported file to upload and every expected source to be stale;
+        pending hashes are committed after a successful project notebook sync.
+        Documentation notebooks are never synced here.
         """
         context = self._context
         report = context.report
@@ -178,15 +186,23 @@ class InitOperation:
         _folders, remote_files = context.repository.scan_tree(
             project_folder.file_id, folder_cache
         )
-        for local_file in snapshot.files:
-            action = context.replicator.replicate_one(
-                local_file,
-                project_folder,
-                remote_files,
-                folder_cache,
-            )
-            apply_drive_action(report, action)
+        registry = build_source_registry(context, snapshot, project_name)
+        upload_paths = registry.paths_needing_upload(
+            snapshot, remote_files, force=override
+        )
+        _changed_paths, pending_hashes = replicate_files(
+            context,
+            snapshot,
+            project_folder,
+            remote_files,
+            folder_cache,
+            registry,
+            upload_paths=upload_paths,
+        )
         expected = SourceRegistry.expected_sources(snapshot, remote_files)
+        expected = registry.compute_stale_sources(
+            expected, snapshot, force=override
+        )
         sync_result = context.synchronizer.synchronize(
             notebook.notebook_id,
             expected,
@@ -218,5 +234,7 @@ class InitOperation:
             project_notebook_id=notebook.notebook_id,
             documentation_notebook_ids=documentation_ids,
         )
+        if not sync_result.errors:
+            registry.commit_hashes(pending_hashes)
         report.set_changed(True)
         return report

@@ -10,7 +10,7 @@ from ..domain.models import OrphanFile
 from ..domain.naming import project_notebook_title
 from ..notebooks.source_registry import SourceRegistry
 from ..reporting import OperationReport
-from ._common import apply_drive_action, validate_and_scan
+from ._common import build_source_registry, replicate_files, validate_and_scan
 
 
 class UpdateOperation:
@@ -51,8 +51,10 @@ class UpdateOperation:
         per-file item error on failure. The notebook order is project first,
         then documentation notebooks deduplicated by ID, so duplicate mapping
         entries do not trigger a double sync. A failing notebook is recorded
-        and other notebooks still sync. Source sync runs even when no file
-        changed, so `changed` becomes true once the run proceeds.
+        and other notebooks still sync. Unchanged files are skipped via the
+        local hash map; only stale and newly added sources are synced, and
+        pending hashes are committed only when every notebook sync succeeds.
+        `changed` becomes true once the run proceeds.
         """
         context = self._context
         report = context.report
@@ -90,14 +92,17 @@ class UpdateOperation:
         _folders, remote_files = context.repository.scan_tree(
             state.project_folder.file_id, folder_cache
         )
-        for local_file in snapshot.files:
-            action = context.replicator.replicate_one(
-                local_file,
-                state.project_folder,
-                remote_files,
-                folder_cache,
-            )
-            apply_drive_action(report, action)
+        registry = build_source_registry(context, snapshot, project_name)
+        upload_paths = registry.paths_needing_upload(snapshot, remote_files)
+        changed_paths, pending_hashes = replicate_files(
+            context,
+            snapshot,
+            state.project_folder,
+            remote_files,
+            folder_cache,
+            registry,
+            upload_paths=upload_paths,
+        )
         orphans = sorted(
             (
                 OrphanFile(
@@ -132,6 +137,9 @@ class UpdateOperation:
                 report.add_orphan(orphan)
                 report.increment("orphans_reported", 1)
         expected = SourceRegistry.expected_sources(snapshot, remote_files)
+        expected = registry.compute_stale_sources(
+            expected, snapshot, only_paths=changed_paths
+        )
         notebook_entries: list[tuple[str, str, str]] = [
             (
                 mapping.project_notebook_id,
@@ -147,6 +155,7 @@ class UpdateOperation:
             notebook_entries.append(
                 (documentation_id, "documentation", "")
             )
+        notebooks_succeeded = True
         for notebook_id, role, title in notebook_entries:
             sync_result = context.synchronizer.synchronize(
                 notebook_id,
@@ -156,4 +165,8 @@ class UpdateOperation:
                 title=title,
             )
             report.add_notebook_result(sync_result)
+            if sync_result.errors:
+                notebooks_succeeded = False
+        if notebooks_succeeded:
+            registry.commit_hashes(pending_hashes)
         return report

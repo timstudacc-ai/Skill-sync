@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ from nlm_llm_wiki.domain.errors import (
     NotebookNotFoundError,
     RemoteStateError,
 )
+from nlm_llm_wiki.domain.naming import hash_map_path
 from nlm_llm_wiki.reporting import OperationReport
 from nlm_llm_wiki.writing.document_writer import MarkdownDocumentWriter
 from tests.fakes import DOC_MIME, FakeDrive, FakeNlm
@@ -49,6 +51,12 @@ def _context(operation, drive, nlm, writer):
         report, drive=drive, nlm=nlm, doc_writer=writer
     )
     return report, context
+
+
+def _read_hashes(root: Path) -> dict:
+    return json.loads(
+        hash_map_path(root.resolve()).read_text(encoding="utf-8")
+    )
 
 
 class InitOperationTests(unittest.TestCase):
@@ -104,6 +112,32 @@ class InitOperationTests(unittest.TestCase):
         )
         self.assertEqual(payload["notebooks"][0]["role"], "project")
 
+    def test_init_writes_hash_state_for_uploaded_files(self):
+        drive = FakeDrive()
+        nlm = FakeNlm(drive)
+        writer = StubWriter()
+        with tempfile.TemporaryDirectory() as directory:
+            root = _make_root(Path(directory))
+            (root / "memory-bank" / "a.md").write_bytes(b"# A\n")
+            (root / "artifacts" / "plans" / "b.pdf").write_bytes(b"%PDF-1.4")
+            _, context = _context("init", drive, nlm, writer)
+            InitOperation(context).run(root, "demo")
+            state = _read_hashes(root)
+            titles = {item.title for item in drive.files.values()}
+        self.assertEqual(state["schema_version"], 1)
+        self.assertEqual(state["project_name"], "demo")
+        self.assertEqual(
+            state["files"],
+            {
+                "memory-bank/a.md": hashlib.sha256(b"# A\n").hexdigest(),
+                "artifacts/plans/b.pdf": hashlib.sha256(b"%PDF-1.4").hexdigest(),
+            },
+        )
+        self.assertIn("updated_at", state)
+        self.assertFalse(
+            any(title.startswith(".nlm-llm-wiki") for title in titles)
+        )
+
     def test_init_is_idempotent_without_override(self):
         drive = FakeDrive()
         nlm = FakeNlm(drive)
@@ -123,10 +157,44 @@ class InitOperationTests(unittest.TestCase):
         self.assertTrue(first_report.changed)
         self.assertFalse(result.changed)
         self.assertEqual(result.status, "ok")
+        self.assertEqual(result.to_dict()["warnings"], [])
         self.assertEqual(len(drive.files), file_count)
         self.assertEqual(len(nlm.notebooks), 1)
         self.assertEqual(len(nlm.sources), 1)
         self.assertEqual(len(nlm.sources[next(iter(nlm.sources))]), 1)
+
+    def test_override_forces_upload_and_source_sync(self):
+        drive = FakeDrive()
+        nlm = FakeNlm(drive)
+        writer = StubWriter()
+        with tempfile.TemporaryDirectory() as directory:
+            root = _make_root(Path(directory))
+            (root / "memory-bank" / "a.md").write_text(
+                "# A\n", encoding="utf-8"
+            )
+            _, first_context = _context("init", drive, nlm, writer)
+            first = InitOperation(first_context).run(root, "demo")
+            project_notebook_id = first.to_dict()["remote"]["project_notebook_id"]
+            source_id = nlm.sources[project_notebook_id][0].source_id
+            nlm.sync_calls.clear()
+            override_writer = StubWriter()
+            report, second_context = _context("init", drive, nlm, override_writer)
+            result = InitOperation(second_context).run(
+                root, "demo", override=True
+            )
+            payload = result.to_dict()
+        self.assertTrue(result.changed)
+        self.assertEqual(payload["counts"]["drive_files_updated"], 1)
+        self.assertEqual(payload["counts"]["sources_added"], 0)
+        self.assertEqual(payload["counts"]["sources_synced"], 1)
+        self.assertEqual(
+            [call[2] for call in override_writer.replace_calls],
+            ["memory-bank/a.md"],
+        )
+        self.assertEqual(
+            nlm.sync_calls,
+            [(project_notebook_id, [source_id])],
+        )
 
     def test_partial_layer_requires_override_and_repair_reuses_ids(self):
         drive = FakeDrive()
@@ -299,6 +367,10 @@ class UpdateOperationTests(unittest.TestCase):
             nlm.add_notebook("doc-1", "Documentation")
             _, insert_context = _context("insert", drive, nlm, writer)
             InsertOperation(insert_context).run(root, "demo", "doc-1")
+            nlm.sync_calls.clear()
+            (root / "memory-bank" / "a.md").write_text(
+                "# A changed\n", encoding="utf-8"
+            )
             report, update_context = _context("update", drive, nlm, writer)
             result = UpdateOperation(update_context).run(root, "demo")
             self.assertFalse(result.has_errors)
@@ -317,6 +389,191 @@ class UpdateOperationTests(unittest.TestCase):
         self.assertIn(
             ("notebook_not_found", "doc-1"),
             {(error["code"], error["notebook_id"]) for error in errors},
+        )
+
+    def test_unchanged_update_skips_drive_writes_and_source_sync(self):
+        drive = FakeDrive()
+        nlm = FakeNlm(drive)
+        writer = StubWriter()
+        with tempfile.TemporaryDirectory() as directory:
+            root = _make_root(Path(directory))
+            (root / "memory-bank" / "a.md").write_text(
+                "# A\n", encoding="utf-8"
+            )
+            (root / "artifacts" / "plans" / "b.pdf").write_bytes(
+                b"%PDF-1.4"
+            )
+            self._init(root, drive, nlm, writer)
+            hash_path = hash_map_path(root.resolve())
+            hashes_before = hash_path.read_bytes()
+            drive.text_replace_calls.clear()
+            drive.binary_replace_calls.clear()
+            nlm.sync_calls.clear()
+            update_writer = StubWriter()
+            report, context = _context("update", drive, nlm, update_writer)
+            result = UpdateOperation(context).run(root, "demo")
+            payload = result.to_dict()
+            hashes_after = hash_path.read_bytes()
+        self.assertTrue(result.changed)
+        self.assertFalse(result.has_errors)
+        self.assertEqual(payload["counts"]["drive_files_created"], 0)
+        self.assertEqual(payload["counts"]["drive_files_updated"], 0)
+        self.assertEqual(payload["counts"]["sources_added"], 0)
+        self.assertEqual(payload["counts"]["sources_synced"], 0)
+        self.assertEqual(update_writer.replace_calls, [])
+        self.assertEqual(drive.text_replace_calls, [])
+        self.assertEqual(drive.binary_replace_calls, [])
+        self.assertEqual(nlm.sync_calls, [])
+        self.assertEqual(hashes_after, hashes_before)
+
+    def test_changed_file_updates_drive_and_syncs_only_that_source(self):
+        drive = FakeDrive()
+        nlm = FakeNlm(drive)
+        writer = StubWriter()
+        with tempfile.TemporaryDirectory() as directory:
+            root = _make_root(Path(directory))
+            (root / "memory-bank" / "a.md").write_text(
+                "# A\n", encoding="utf-8"
+            )
+            (root / "memory-bank" / "b.md").write_text(
+                "# B\n", encoding="utf-8"
+            )
+            initial = self._init(root, drive, nlm, writer)
+            project_notebook_id = initial["remote"]["project_notebook_id"]
+            a_source_id = next(
+                source.source_id
+                for source in nlm.sources[project_notebook_id]
+                if source.title == "memory-bank/a.md"
+            )
+            nlm.sync_calls.clear()
+            (root / "memory-bank" / "a.md").write_text(
+                "# A changed\n", encoding="utf-8"
+            )
+            update_writer = StubWriter()
+            report, context = _context("update", drive, nlm, update_writer)
+            result = UpdateOperation(context).run(root, "demo")
+            payload = result.to_dict()
+        self.assertFalse(result.has_errors)
+        self.assertEqual(payload["counts"]["drive_files_updated"], 1)
+        self.assertEqual(
+            [call[2] for call in update_writer.replace_calls],
+            ["memory-bank/a.md"],
+        )
+        self.assertEqual(
+            nlm.sync_calls,
+            [(project_notebook_id, [a_source_id])],
+        )
+        self.assertEqual(payload["counts"]["sources_synced"], 1)
+
+    def test_new_file_uploads_and_syncs(self):
+        drive = FakeDrive()
+        nlm = FakeNlm(drive)
+        writer = StubWriter()
+        with tempfile.TemporaryDirectory() as directory:
+            root = _make_root(Path(directory))
+            (root / "memory-bank" / "a.md").write_text(
+                "# A\n", encoding="utf-8"
+            )
+            initial = self._init(root, drive, nlm, writer)
+            project_notebook_id = initial["remote"]["project_notebook_id"]
+            (root / "memory-bank" / "c.md").write_text(
+                "# C\n", encoding="utf-8"
+            )
+            nlm.sync_calls.clear()
+            update_writer = StubWriter()
+            report, context = _context("update", drive, nlm, update_writer)
+            result = UpdateOperation(context).run(root, "demo")
+            payload = result.to_dict()
+            c_source_id = next(
+                source.source_id
+                for source in nlm.sources[project_notebook_id]
+                if source.title == "memory-bank/c.md"
+            )
+            hashes = _read_hashes(root)
+        self.assertFalse(result.has_errors)
+        self.assertEqual(payload["counts"]["drive_files_created"], 1)
+        self.assertEqual(payload["counts"]["sources_added"], 1)
+        self.assertEqual(payload["counts"]["sources_synced"], 1)
+        self.assertEqual(
+            nlm.sync_calls,
+            [(project_notebook_id, [c_source_id])],
+        )
+        self.assertIn("memory-bank/c.md", hashes["files"])
+
+    def test_failed_notebook_sync_keeps_hashes_and_next_update_retries(self):
+        drive = FakeDrive()
+        nlm = FakeNlm(drive)
+        writer = StubWriter()
+        with tempfile.TemporaryDirectory() as directory:
+            root = _make_root(Path(directory))
+            (root / "memory-bank" / "a.md").write_text(
+                "# A\n", encoding="utf-8"
+            )
+            self._init(root, drive, nlm, writer)
+            hashes_before = _read_hashes(root)
+            (root / "memory-bank" / "a.md").write_text(
+                "# A changed\n", encoding="utf-8"
+            )
+            nlm.fail_sync_shortfall = True
+            report, context = _context("update", drive, nlm, writer)
+            result = UpdateOperation(context).run(root, "demo")
+            hashes_after_failure = _read_hashes(root)
+            nlm.fail_sync_shortfall = False
+            report2, context2 = _context("update", drive, nlm, writer)
+            result2 = UpdateOperation(context2).run(root, "demo")
+            hashes_after_retry = _read_hashes(root)
+        self.assertTrue(result.has_errors)
+        self.assertEqual(result.status, "partial")
+        self.assertIn(
+            "source_sync_count_mismatch",
+            [error["code"] for error in result.to_dict()["errors"]],
+        )
+        self.assertEqual(hashes_after_failure, hashes_before)
+        self.assertFalse(result2.has_errors)
+        self.assertEqual(
+            result2.to_dict()["counts"]["drive_files_updated"], 1
+        )
+        self.assertEqual(result2.to_dict()["counts"]["sources_synced"], 1)
+        self.assertEqual(
+            hashes_after_retry["files"]["memory-bank/a.md"],
+            hashlib.sha256(b"# A changed\n").hexdigest(),
+        )
+
+    def test_update_missing_hash_map_bootstraps_full_run(self):
+        drive = FakeDrive()
+        nlm = FakeNlm(drive)
+        writer = StubWriter()
+        with tempfile.TemporaryDirectory() as directory:
+            root = _make_root(Path(directory))
+            (root / "memory-bank" / "a.md").write_text(
+                "# A\n", encoding="utf-8"
+            )
+            (root / "memory-bank" / "b.md").write_text(
+                "# B\n", encoding="utf-8"
+            )
+            self._init(root, drive, nlm, writer)
+            hash_map_path(root.resolve()).unlink()
+            nlm.sync_calls.clear()
+            update_writer = StubWriter()
+            report, context = _context("update", drive, nlm, update_writer)
+            result = UpdateOperation(context).run(root, "demo")
+            payload = result.to_dict()
+            hashes = _read_hashes(root)
+        self.assertFalse(result.has_errors)
+        self.assertEqual(payload["counts"]["drive_files_updated"], 2)
+        self.assertEqual(
+            sorted(call[2] for call in update_writer.replace_calls),
+            ["memory-bank/a.md", "memory-bank/b.md"],
+        )
+        self.assertEqual(payload["counts"]["sources_synced"], 2)
+        self.assertEqual(len(nlm.sync_calls), 1)
+        self.assertEqual(len(nlm.sync_calls[0][1]), 2)
+        self.assertTrue(
+            any("hash map" in warning.lower() for warning in payload["warnings"])
+        )
+        self.assertEqual(
+            set(hashes["files"]),
+            {"memory-bank/a.md", "memory-bank/b.md"},
         )
 
     def test_update_unreadable_local_file_is_item_error(self):
@@ -474,6 +731,55 @@ class InsertOperationTests(unittest.TestCase):
             {source.title for source in nlm.sources["doc-1"]},
             {"memory-bank/a.md"},
         )
+
+    def test_insert_adds_missing_and_syncs_stale_sources(self):
+        drive = FakeDrive()
+        nlm = FakeNlm(drive)
+        writer = StubWriter()
+        with tempfile.TemporaryDirectory() as directory:
+            root = _make_root(Path(directory))
+            (root / "memory-bank" / "a.md").write_text(
+                "# A\n", encoding="utf-8"
+            )
+            (root / "memory-bank" / "b.md").write_text(
+                "# B\n", encoding="utf-8"
+            )
+            self._init(root, drive, nlm, writer)
+            hashes_before = _read_hashes(root)
+            nlm.add_notebook("doc-1", "Documentation")
+            nlm.sync_calls.clear()
+            insert_writer = StubWriter()
+            _, first_context = _context("insert", drive, nlm, insert_writer)
+            first = InsertOperation(first_context).run(root, "demo", "doc-1")
+            first_payload = first.to_dict()
+            a_source_id = next(
+                source.source_id
+                for source in nlm.sources["doc-1"]
+                if source.title == "memory-bank/a.md"
+            )
+            nlm.sync_calls.clear()
+            (root / "memory-bank" / "a.md").write_text(
+                "# A changed\n", encoding="utf-8"
+            )
+            _, second_context = _context("insert", drive, nlm, insert_writer)
+            second = InsertOperation(second_context).run(
+                root, "demo", "doc-1"
+            )
+            second_payload = second.to_dict()
+            hashes_after = _read_hashes(root)
+        self.assertEqual(first_payload["counts"]["sources_added"], 2)
+        self.assertEqual(first_payload["counts"]["sources_synced"], 2)
+        self.assertEqual(insert_writer.replace_calls, [])
+        self.assertEqual(second_payload["counts"]["sources_added"], 0)
+        self.assertEqual(second_payload["counts"]["sources_synced"], 1)
+        self.assertTrue(second.changed)
+        self.assertEqual(
+            second_payload["remote"]["documentation_notebook_ids"],
+            ["doc-1"],
+        )
+        self.assertEqual(nlm.sync_calls, [("doc-1", [a_source_id])])
+        self.assertEqual(insert_writer.replace_calls, [])
+        self.assertEqual(hashes_after, hashes_before)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from ..domain.mapping import MappingDocument
 from ..domain.models import FileKind
 from ..notebooks.source_registry import SourceRegistry
 from ..reporting import OperationReport
-from ._common import validate_and_scan
+from ._common import build_source_registry, validate_and_scan
 
 DOCUMENT_MIME_TYPE = "application/vnd.google-apps.document"
 PDF_MIME_TYPE = "application/pdf"
@@ -19,9 +19,10 @@ PDF_MIME_TYPE = "application/pdf"
 class InsertOperation:
     """Add a documentation notebook to the mapping and sync existing sources.
 
-    Insert never creates Drive files and never syncs the project notebook or
-    other documentation notebooks. Repeating it with the same notebook ID is
-    idempotent: the mapping stays unchanged and sources are synced again.
+    Insert never creates Drive files, never commits local hashes, and never
+    syncs the project notebook or other documentation notebooks. Repeating it
+    with the same notebook ID is idempotent: the mapping stays unchanged and
+    only stale or newly added sources are synced.
     """
 
     def __init__(self, context: OperationContext) -> None:
@@ -57,8 +58,10 @@ class InsertOperation:
         unusable ID. The mapping is rewritten in place with the same file ID
         only when the ID is new. Supported local files missing from Drive or
         with a conflicting MIME type are item errors while sync continues with
-        the files that are present. `changed` is true only when the mapping
-        changed, errors were recorded, or sources were added.
+        the files that are present. Stale expected sources are computed from
+        the local hash map and synced with missing sources. `changed` is true
+        when the mapping changed, errors were recorded, sources were added, or
+        `sources_synced` is greater than zero.
         """
         if not isinstance(notebook_id, str) or not notebook_id.strip():
             raise UsageError(
@@ -155,7 +158,9 @@ class InsertOperation:
                     ),
                     path=local_file.relative_path,
                 )
+        registry = build_source_registry(context, snapshot, project_name)
         expected = SourceRegistry.expected_sources(snapshot, remote_files)
+        expected = registry.compute_stale_sources(expected, snapshot)
         sync_result = context.synchronizer.synchronize(
             notebook_id,
             expected,
@@ -168,5 +173,6 @@ class InsertOperation:
             mapping_changed
             or report.has_errors
             or sync_result.sources_added > 0
+            or sync_result.sources_synced > 0
         )
         return report

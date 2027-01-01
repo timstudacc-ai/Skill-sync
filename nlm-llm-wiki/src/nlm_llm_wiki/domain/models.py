@@ -137,12 +137,14 @@ class ExpectedSource:
     Note:
         `title` is the relative path and the comparison key. `source_type`
         uses the listing vocabulary (`google_docs` or `pdf`), not the
-        `doc`/`pdf` token passed to `nlm source add --type`.
+        `doc`/`pdf` token passed to `nlm source add --type`. `is_stale`
+        marks sources whose local content changed or that a run forces.
     """
 
     title: str
     drive_file_id: str
     source_type: str
+    is_stale: bool = False
 
 
 @dataclass(frozen=True)

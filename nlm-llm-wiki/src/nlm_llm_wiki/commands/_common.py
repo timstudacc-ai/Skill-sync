@@ -13,8 +13,9 @@ from ..domain.errors import (
     ExternalToolError,
     RemoteStateError,
 )
-from ..domain.models import LocalMemorySnapshot
-from ..domain.naming import validate_project_name
+from ..domain.models import DriveFile, LocalMemorySnapshot
+from ..domain.naming import hash_map_path, validate_project_name
+from ..notebooks.source_registry import SourceRegistry
 from ..remote.errors import translate_drive_error
 from ..remote.replicator import DriveAction
 
@@ -73,6 +74,51 @@ def apply_drive_action(report: Any, action: DriveAction) -> None:
         or f"Failed to replicate {action.relative_path}.",
         path=action.relative_path,
     )
+
+
+def build_source_registry(
+    context: OperationContext,
+    snapshot: LocalMemorySnapshot,
+    project_name: str,
+) -> SourceRegistry:
+    """Build the hash-aware source registry and record hash-state warnings."""
+    registry = SourceRegistry(hash_map_path(snapshot.root), project_name)
+    for warning in registry.warnings:
+        context.report.add_warning(warning)
+    return registry
+
+
+def replicate_files(
+    context: OperationContext,
+    snapshot: LocalMemorySnapshot,
+    project_folder: DriveFile,
+    remote_files: dict[str, DriveFile],
+    folder_cache: dict[str, str],
+    registry: SourceRegistry,
+    *,
+    upload_paths: set[str],
+) -> tuple[set[str], dict[str, str]]:
+    """Replicate upload-eligible files and collect pending hashes.
+
+    Files outside `upload_paths` are skipped so unchanged Drive files and
+    NotebookLM sources are left untouched. Failed replications record their
+    item error and add no pending hash.
+    """
+    changed_paths: set[str] = set()
+    for local_file in snapshot.files:
+        if local_file.relative_path not in upload_paths:
+            continue
+        action = context.replicator.replicate_one(
+            local_file,
+            project_folder,
+            remote_files,
+            folder_cache,
+        )
+        apply_drive_action(context.report, action)
+        if action.action in ("created", "updated"):
+            changed_paths.add(local_file.relative_path)
+    pending_hashes = registry.pending_hashes(snapshot, changed_paths)
+    return changed_paths, pending_hashes
 
 
 def drive_call(

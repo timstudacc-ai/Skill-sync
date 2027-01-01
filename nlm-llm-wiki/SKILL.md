@@ -15,8 +15,10 @@ description: >-
 
 This wrapper mirrors a local project memory root into Google Drive and keeps
 NotebookLM Drive sources in sync with the mirrored files. Local project memory
-remains the source of truth. The wrapper never writes local files and never
-manages wiki pages, schema documents, aliases, or NotebookLM Studio content.
+remains the source of truth. The wrapper writes only the local hash state file
+`.nlm-llm-wiki/hashes.json` under the project root; `memory-bank/` and
+`artifacts/` stay read-only to the wrapper. It never manages wiki pages, schema
+documents, aliases, or NotebookLM Studio content.
 
 The wrapper exposes three shell commands: `nlm_llm_wiki_init`,
 `nlm_llm_wiki_update`, and `nlm_llm_wiki_insert`. Use only these operations for
@@ -155,7 +157,13 @@ Initializes the remote project memory layer on a fresh project or, with
   preserved. If the
   mapped project notebook still exists, it is reused; if NotebookLM reports it
   missing, a new `[PROJECT]<project_name>` notebook is created, a warning is
-  emitted, and the new ID replaces the old one.
+  emitted, and the new ID replaces the old one. `--override` also bypasses the
+  local hash map: every supported file is uploaded or updated and every
+  expected project source is marked stale and force-synced.
+- Fresh init has no local hash state, so it uploads all supported files and
+  marks every expected project source stale. Init writes the local hash map
+  after a successful project notebook sync; if that sync records errors, the
+  hash map is left unchanged.
 - Init synchronizes only the project notebook. Documentation notebooks are not
   added or synchronized by init; their saved IDs are preserved for later
   updates.
@@ -174,10 +182,15 @@ notebook.
   file. A missing root, project folder, or mapping file fails with exit 2
   (`layer_missing`); a malformed or mismatched mapping fails with exit 2
   (`mapping_invalid` or `mapping_project_mismatch`).
-- Supported local files are replicated in sorted relative-path order. Missing
-  Drive files are created; existing native Docs and PDFs are updated in place
-  while keeping the same Drive file ID so NotebookLM Drive source references
-  remain valid. A remote title with the wrong MIME type fails as an item error
+- Supported local files are replicated in sorted relative-path order only
+  when needed: when the path has no stored hash, its current SHA-256 hash
+  differs from the stored value, the Drive file is missing, or the remote title
+  has the wrong MIME type. Unchanged files whose Drive file exists with the
+  expected MIME type are skipped: their Drive files are not rewritten and their
+  NotebookLM sources are not re-synced. Missing Drive files are created;
+  existing native Docs and PDFs are updated in place while keeping the same
+  Drive file ID so NotebookLM Drive source references remain valid. A remote
+  title with the wrong MIME type fails as an item error
   (`remote_type_conflict`) and is left unchanged.
 - A local `INDEX.md` under `memory-bank/` or `artifacts/` is replicated and
   updated like any other Markdown file.
@@ -188,15 +201,21 @@ notebook.
   changes. With `--prune`, each orphan Drive file is trashed: success reports
   action `trashed`; failure reports action `failed` plus an
   `orphan_trash_failed` item error. Empty Drive folders are left in place.
-  `--prune` never deletes NotebookLM sources.
+  `--prune` never deletes NotebookLM sources or folders.
 - Every mapped notebook is synchronized: project notebook first, then
   documentation notebooks in mapping order, deduplicated by ID. For each
-  notebook, missing project memory Drive sources are added and all expected
-  project memory source IDs are force-synced, whether or not a Drive file
-  changed. Unrelated sources and unmapped notebooks are not modified.
+  notebook, missing project memory Drive sources are added; newly added sources
+  and stale expected sources (new, changed, or forced files) are force-synced
+  by explicit source ID. Unchanged expected sources are not re-synced.
+  Unrelated sources and unmapped notebooks are not modified.
 - Dangling NotebookLM sources are reported in `dangling_sources` whether or
   not `--prune` is set.
-- Update reports `changed=true` once the run proceeds.
+- Pending hashes for successfully created or updated Drive files are committed
+  only when every mapped notebook sync succeeded without errors. If any mapped
+  notebook sync fails, `hashes.json` is left unchanged so the next update
+  re-uploads the affected files and retries.
+- Update reports `changed=true` once the run proceeds, even when every file is
+  unchanged and no source is synced.
 
 ### `nlm_llm_wiki_insert`
 
@@ -211,19 +230,64 @@ project memory into it.
   is appended and the mapping file is rewritten in place with the same mapping
   file ID, a deduplicated sorted list, and a fresh `updated_at`. If the ID is
   already present, the mapping is unchanged.
-- Insert does not create Drive files. It checks supported local files against
-  the remote tree: a supported local file missing from Drive records a
-  `remote_file_missing` item error, and a remote title with the wrong MIME type
-  records `remote_type_conflict`. Processing continues with the files present.
+- Insert does not create or modify Drive files and does not commit local
+  hashes. It checks supported local files against the remote tree: a supported
+  local file missing from Drive records a `remote_file_missing` item error, and
+  a remote title with the wrong MIME type records `remote_type_conflict`.
+  Processing continues with the files present.
 - The target documentation notebook is synchronized: missing project memory
-  sources are added and expected project memory sources are force-synced.
-  Insert does not synchronize the project notebook or other documentation
-  notebooks.
+  sources are added, and stale expected sources computed from the local hash
+  map plus newly added sources are force-synced. Insert does not synchronize
+  the project notebook or other documentation notebooks.
 - Repeating insert with the same notebook ID is idempotent: no duplicate
-  mapping entry, no duplicate sources, and sources are synced again.
-- `changed` is true when the mapping changed, sources were added, or errors
-  were recorded; a clean repeat with no changes reports `changed=false` even
-  though sync was requested.
+  mapping entry, no duplicate sources, and only stale or newly added sources
+  are synced.
+- `changed` is true when the mapping changed, errors were recorded, sources
+  were added, or `sources_synced` is greater than zero; a clean repeat with no
+  mapping changes, no errors, no additions, and no stale sources reports
+  `changed=false`.
+
+## Local hash state and one-way synchronization
+
+The wrapper keeps one local optimization cache at
+`<local_path>/.nlm-llm-wiki/hashes.json`. It is the only local file the wrapper
+writes; `memory-bank/` and `artifacts/` stay read-only to the wrapper, and the
+scanner only walks those two folders so the cache is never replicated or
+treated as project memory.
+
+```json
+{
+  "schema_version": 1,
+  "project_name": "example-project",
+  "files": {
+    "memory-bank/projectbrief.md": "<sha256 hex digest>",
+    "artifacts/plans/plan.pdf": "<sha256 hex digest>"
+  },
+  "updated_at": "2027-01-01T13:00:00Z"
+}
+```
+
+- Keys are the same POSIX relative paths used for Drive and NotebookLM titles.
+- Hashes are SHA-256 digests of the local file bytes, read in chunks.
+- `schema_version` must equal `1`; unknown fields are ignored on read and
+  removed on write. Writes are atomic through a temporary file in
+  `.nlm-llm-wiki/` followed by replacement of `hashes.json`.
+- Missing or malformed state is treated as an empty hash map with a warning,
+  causing a safe full upload and source sync. Deleting `hashes.json` or moving
+  the project root has the same effect and is the documented recovery path.
+- Fast path: unchanged files are not rewritten on Drive and their NotebookLM
+  sources are not re-synced. First runs with a missing hash map and
+  `init --override` rebuild the state with a full run.
+- Failure behavior: if any mapped notebook sync fails, pending hash updates are
+  not committed and the next update re-uploads and retries the affected files.
+  Hash entries for deleted local files may remain; they are harmless because
+  orphan deletion remains explicit.
+- Synchronization is one-way: the local memory bank is the sole source of
+  truth. Files or folders added on the remote side are not pulled back, remote
+  edits are not preserved, and empty remote folders are not deleted
+  automatically.
+- `update --prune` trashes only orphaned Drive files and never deletes
+  NotebookLM sources or folders.
 
 ## Remote layout and mapping file contract
 
@@ -288,7 +352,8 @@ blob at the project folder root. Its contract is:
 - The wrapper matches sources by exact live title through
   `nlm source list <notebook_id> --drive --skip-freshness --json`. It compares
   live titles and types with expected relative-path titles and does not persist
-  a source mapping.
+  a source mapping; the local content-hash map only decides which existing
+  expected sources are stale.
 - Only sources whose titles begin with `memory-bank/` or `artifacts/` are
   project memory sources. Sources outside that namespace are ignored.
 - A live source in that namespace whose title is not expected from the current
@@ -306,9 +371,14 @@ blob at the project folder root. Its contract is:
   listing before at most one retry; the wrapper does not blindly replay
   mutations.
 - Source sync uses explicit source IDs, because `nlm source sync` with no IDs
-  selects only sources NotebookLM considers stale. IDs are deduplicated, sorted,
-  and sent in chunks of 20. The wrapper parses `Synced <N> source(s)` from each
-  chunk; a mismatch between requested and reported sync counts records
+  selects only sources NotebookLM considers stale. Only sources marked stale by
+  the local hash map, sources whose Drive file was added or changed this run,
+  and sources newly added to the notebook are selected; unchanged sources are
+  not re-synced. Stale IDs are resolved by matching live source titles and
+  requiring the live type to match the expected source type, so a wrong-type
+  conflict is never synced. IDs are deduplicated, sorted, and sent in chunks of
+  20. The wrapper parses `Synced <N> source(s)` from each chunk; a mismatch
+  between requested and reported sync counts records
   `source_sync_count_mismatch` as an item error. Exit code 0 alone is not
   treated as proof of sync.
 - Source adds wait for processing with a 600-second wait timeout and can take
@@ -393,9 +463,10 @@ Diagnostics and progress go to stderr. The report envelope is:
 - `remote` fields are null or empty when they were not resolved.
 - `counts` always contains all eleven keys, with zero for unused counters.
   `local_files_scanned` counts supported `.md` and `.pdf` files. `sources_added`
-  and `sources_synced` aggregate reported notebook results. `orphans_reported`
-  counts orphan entries in the report, including failed trash attempts;
-  `orphans_trashed` counts successful trash operations.
+  and `sources_synced` aggregate reported notebook results; unchanged sources
+  are skipped, so a no-change update reports zero `sources_synced`.
+  `orphans_reported` counts orphan entries in the report, including failed
+  trash attempts; `orphans_trashed` counts successful trash operations.
 - `notebooks` contains one entry per synchronized notebook. `role` is
   `project` or `documentation`; `title` is empty when not resolved. Notebook
   sync errors appear both in the notebook entry's `errors` and in top-level
@@ -437,10 +508,12 @@ Preflight runs before any remote write for all three commands. It checks that
   reporting success alone.
 - Operations are staged, not transactional. A failed native Doc update may
   leave an intermediate document that the next update repairs by replacing the
-  body again. `update` is safe to rerun after fixing an issue because existing
-  files are updated in place and sync is repeated. `init` and `insert` are
-  idempotent. After an ambiguous failure, inspect the report and remote state
-  before retrying; the wrapper itself bounds retries with read-back checks.
+  body again. `update` is safe to rerun after fixing an issue because changed
+  files are updated in place and only stale or newly added sources are synced.
+  A failed NotebookLM sync leaves the local hash map unchanged so the next
+  update re-uploads and retries. `init` and `insert` are idempotent. After an
+  ambiguous failure, inspect the report and remote state before retrying; the
+  wrapper itself bounds retries with read-back checks.
 - Do not fabricate IDs, titles, or results, and do not hide partial failures.
 
 ## Safety rules
@@ -450,22 +523,30 @@ Preflight runs before any remote write for all three commands. It checks that
 - Never run `nlm source delete`, `nlm notebook delete`, or Drive permanent
   deletion. The wrapper never calls them. Dangling NotebookLM sources are
   removed manually in the NotebookLM GUI. Only `update --prune` trashes
-  orphaned Drive files, and only on the user's explicit request.
+  orphaned Drive files, and only on the user's explicit request; it never
+  deletes NotebookLM sources or folders.
 - Use `--prune` only when the user explicitly asks to trash orphaned Drive
   files. Use `--override` only when the user explicitly asks to repair or
   overwrite an existing layer. Without those flags, the commands preserve
   existing remote state where documented.
 - Never create or rely on NotebookLM aliases. Pass notebook IDs only.
 - Never store local paths, local file identifiers, Drive file IDs, or
-  NotebookLM source IDs in the mapping file or any other persistent local
-  state. The mapping file stores only schema version, project name, notebook
-  IDs, and timestamp. Treat report IDs and titles as private metadata and do
-  not copy them into local project files.
-- Local project memory is the source of truth. The wrapper never writes local
-  files, never edits local `INDEX.md`, and generates no wiki pages, schema
-  documents, logs, or other artifacts. Before a wrapper command, the agent runs
-  garbage validation and moves flagged files outside the project memory root;
-  the wrapper itself never performs those moves.
+  NotebookLM source IDs in the mapping file. The mapping file stores only
+  schema version, project name, notebook IDs, and timestamp. The only
+  persistent local state is `.nlm-llm-wiki/hashes.json`, which stores only
+  schema version, project name, relative POSIX paths, SHA-256 digests, and a
+  timestamp; it never stores Drive file IDs or NotebookLM source IDs. Treat
+  report IDs and titles as private metadata and do not copy them into local
+  project files.
+- Local project memory is the source of truth. The wrapper writes only
+  `.nlm-llm-wiki/hashes.json` under the project root; it never writes inside
+  `memory-bank/` or `artifacts/`, never edits local `INDEX.md`, and generates
+  no wiki pages, schema documents, logs, or other artifacts. Synchronization is
+  one-way: remote files or folders are never pulled back, remote edits are not
+  preserved, and empty remote folders are not deleted automatically. Before a
+  wrapper command, the agent runs garbage validation and moves flagged files
+  outside the project memory root; the wrapper itself never performs those
+  moves.
 - Never delete garbage files. Move them to the quarantine directory outside the
   project memory root so the user can inspect or restore them.
 - Do not extend the layer with unlisted operations, notebooks unrelated to the
@@ -479,9 +560,13 @@ Preflight runs before any remote write for all three commands. It checks that
   `nlm_llm_wiki.cli:main_init`, `main_update`, and `main_insert`. Operation
   classes live under `src/nlm_llm_wiki/commands/`; domain models, naming,
   mapping validation, and errors live under `domain/`; local scanning is
-  `local/scanner.py`; Drive access and replication are under `remote/`;
-  NotebookLM calls and source synchronization are under `notebooks/`; Markdown
-  parsing and Doc writing are under `writing/`.
+  `local/scanner.py` and content-hash state is `local/hash_map.py`; Drive access
+  and replication are under `remote/`; NotebookLM calls and source
+  synchronization are under `notebooks/`, with missing-source adds in
+  `notebooks/new_sources_adder.py`, stale-source sync in
+  `notebooks/stale_sources_updater.py`, and staleness decisions in
+  `notebooks/source_registry.py`; Markdown parsing and Doc writing are under
+  `writing/`.
 - The implementation uses `gwscli_wrapper.drive_ops.DriveOperations` and
   `gwscli_wrapper.drive_ops.DriveFile` directly. There is no separate
   `GwscliDriveAdapter` class; `remote/errors.py` translates `GwscliError` into

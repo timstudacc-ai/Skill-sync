@@ -10,6 +10,8 @@ from .models import FileKind
 LAYER_ROOT_TITLE = "nlm-llm-wiki"
 MEMORY_BANK_DIR = "memory-bank"
 ARTIFACTS_DIR = "artifacts"
+HASH_MAP_DIR = ".nlm-llm-wiki"
+HASH_MAP_FILENAME = "hashes.json"
 PROJECT_PREFIX = "[PROJECT]"
 MAPPING_SUFFIX = "_mapping.json"
 
@@ -83,6 +85,11 @@ def relative_path(root: Path, path: Path) -> str:
     Forward slashes are forced so titles stay identical on non-POSIX hosts.
     """
     return Path(path).relative_to(Path(root)).as_posix()
+
+
+def hash_map_path(local_root: Path) -> Path:
+    """Return the canonical local content-hash state path for a project root."""
+    return Path(local_root) / HASH_MAP_DIR / HASH_MAP_FILENAME
 
 
 def is_project_memory_title(title: str) -> bool:
