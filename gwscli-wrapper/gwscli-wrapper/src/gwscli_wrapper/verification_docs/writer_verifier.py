@@ -162,6 +162,9 @@ class DocumentVerifier:
                 and "bullet" in element["paragraph"]
             ]
             checks["lists_ok"] = bool(bullet_paragraphs)
+        checks["non_list_bullets_ok"] = self._non_list_bullets_ok(
+            generated, session.blocks
+        )
 
         expected_alignments = self._expected_alignments(session.blocks)
         if expected_alignments:
@@ -331,6 +334,44 @@ class DocumentVerifier:
             print(warning, file=sys.stderr)
         session.last_snapshot = copy.deepcopy(dict(current))
         return checks
+
+    @staticmethod
+    def _non_list_bullets_ok(
+        generated: list[Any], blocks: list[dict[str, Any]]
+    ) -> bool:
+        """Return whether only declared list paragraphs carry bullet properties."""
+        expected: list[tuple[str, bool]] = []
+        for block in blocks:
+            kind = block.get("type")
+            if kind in (
+                "heading",
+                "paragraph",
+                "table_caption",
+                "figure_caption",
+                "hyperlink_paragraph",
+            ):
+                expected.append((_block_paragraph_specs(block)[0]["text"], False))
+            elif kind in ("bullet_list", "numbered_list", "hyperlink_list"):
+                for spec in _block_paragraph_specs(block):
+                    expected.append((spec["text"], True))
+        cursor = 0
+        for element in generated:
+            if not isinstance(element, Mapping) or "paragraph" not in element:
+                continue
+            paragraph = element.get("paragraph")
+            if not isinstance(paragraph, Mapping):
+                continue
+            text = _paragraph_text(paragraph).rstrip("\n")
+            is_list_item = False
+            for index in range(cursor, len(expected)):
+                expected_text, expected_list = expected[index]
+                if expected_text == text:
+                    is_list_item = expected_list
+                    cursor = index + 1
+                    break
+            if "bullet" in paragraph and not is_list_item:
+                return False
+        return True
 
     @staticmethod
     def _expected_alignments(

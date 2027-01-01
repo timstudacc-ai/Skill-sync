@@ -27,7 +27,7 @@ class MarkdownParserTests(unittest.TestCase):
             "Hello **world** and [site](https://example.test).\n"
             "![image](pic.png) kept.\n\n"
             "- first\n"
-            "* second\n\n"
+            "- second\n\n"
             "1. one\n"
             "2. two\n\n"
             "| A | B |\n"
@@ -73,6 +73,121 @@ class MarkdownParserTests(unittest.TestCase):
         blocks = MarkdownBlockParser().parse("", fallback_title="a.md")
         self.assertEqual(blocks, [HeadingBlock(1, "a.md")])
 
+    def test_missing_h1_prepends_cleaned_fallback_title(self):
+        blocks = MarkdownBlockParser().parse(
+            "Body only", fallback_title="**a.md**"
+        )
+        self.assertEqual(
+            blocks,
+            [HeadingBlock(1, "a.md"), ParagraphBlock("Body only")],
+        )
+
+    def test_list_items_keep_hard_wrapped_continuation_lines(self):
+        markdown = (
+            "# Title\n\n"
+            "- first line\n"
+            "  continues here\n"
+            "- second item\n\n"
+            "1. ordered one\n"
+            "   continues too\n"
+            "2. ordered two\n"
+        )
+        blocks = MarkdownBlockParser().parse(markdown, fallback_title="a.md")
+        self.assertEqual(
+            blocks[1],
+            ListBlock(False, ("first line continues here", "second item")),
+        )
+        self.assertEqual(
+            blocks[2],
+            ListBlock(True, ("ordered one continues too", "ordered two")),
+        )
+
+    def test_nested_lists_are_flattened_into_enclosing_list(self):
+        markdown = (
+            "# Title\n\n"
+            "- parent\n"
+            "  - child one\n"
+            "    1. deep ordered\n"
+            "  - child two\n"
+            "- sibling\n"
+        )
+        blocks = MarkdownBlockParser().parse(markdown, fallback_title="a.md")
+        self.assertEqual(
+            blocks[1],
+            ListBlock(
+                False,
+                ("parent", "child one", "deep ordered", "child two", "sibling"),
+            ),
+        )
+
+    def test_escaped_markdown_characters_stay_literal(self):
+        markdown = (
+            "# Title\n\n"
+            r"\*not italic\* \# not heading \\ \[x\]"
+            "\n"
+        )
+        blocks = MarkdownBlockParser().parse(markdown, fallback_title="a.md")
+        self.assertEqual(
+            blocks[1],
+            ParagraphBlock(r"*not italic* # not heading \ [x]"),
+        )
+
+    def test_bom_and_crlf_input_are_normalized(self):
+        markdown = (
+            "\ufeff# Title\r\n\r\n"
+            "Body line\r\nsecond line\r\n\r\n"
+            "- item one\r\n- item two\r\n"
+        )
+        blocks = MarkdownBlockParser().parse(markdown, fallback_title="a.md")
+        self.assertEqual(blocks[0], HeadingBlock(1, "Title"))
+        self.assertEqual(blocks[1], ParagraphBlock("Body line second line"))
+        self.assertEqual(
+            blocks[2], ListBlock(False, ("item one", "item two"))
+        )
+
+    def test_inline_links_and_images(self):
+        markdown = (
+            "# Title\n\n"
+            'See [docs](https://example.test "Title") and ![alt](img.png) '
+            "plus <https://auto.test>.\n"
+        )
+        blocks = MarkdownBlockParser().parse(markdown, fallback_title="a.md")
+        paragraph = blocks[1]
+        self.assertIsInstance(paragraph, ParagraphBlock)
+        self.assertEqual(
+            paragraph.text,
+            "See docs and ![alt](img.png) plus https://auto.test.",
+        )
+        self.assertEqual(
+            [(run.text, run.url) for run in paragraph.runs if run.url],
+            [
+                ("docs", "https://example.test"),
+                ("https://auto.test", "https://auto.test"),
+            ],
+        )
+
+    def test_gfm_tables_and_strikethrough(self):
+        markdown = (
+            "# Title\n\n"
+            "~~removed~~ stays readable.\n\n"
+            "| Col A | Col B |\n"
+            "| --- | --- |\n"
+            "| *one* | ~~two~~ |\n"
+            "| three | |\n"
+        )
+        blocks = MarkdownBlockParser().parse(markdown, fallback_title="a.md")
+        self.assertEqual(blocks[1], ParagraphBlock("removed stays readable."))
+        self.assertEqual(
+            blocks[2],
+            TableBlock(("Col A", "Col B"), (("one", "two"), ("three", ""))),
+        )
+
+    def test_unsupported_blocks_degrade_to_literal_paragraph_text(self):
+        markdown = "# Title\n\n<div>raw</div>\n\n> quoted **text**\n"
+        blocks = MarkdownBlockParser().parse(markdown, fallback_title="a.md")
+        self.assertEqual(blocks[1], ParagraphBlock("<div>raw</div>"))
+        self.assertEqual(blocks[2], ParagraphBlock("quoted text"))
+
 
 class DocumentWriterTests(unittest.TestCase):
     def test_prepare_import_text_adds_h1_only_when_missing(self):
@@ -110,6 +225,8 @@ class DocumentWriterTests(unittest.TestCase):
             def add_table(self, headers, rows, **kwargs):
                 self.calls.append(("table", headers, rows))
 
+        holder = []
+
         class FakeSession:
             def __init__(self):
                 self.builder = FakeBuilder()
@@ -118,7 +235,7 @@ class DocumentWriterTests(unittest.TestCase):
 
             @classmethod
             def open(cls, document_id):
-                instance = cls()
+                instance = holder[0]
                 instance.document_id = document_id
                 return instance
 
@@ -130,6 +247,7 @@ class DocumentWriterTests(unittest.TestCase):
                 return {"same_document_id": True, "headings_ok": True}
 
         session = FakeSession()
+        holder.append(session)
         markdown = (
             "# Title\n\n"
             "Paragraph [link](https://example.test).\n\n"

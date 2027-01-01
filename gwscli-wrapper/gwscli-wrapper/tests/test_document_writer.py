@@ -911,7 +911,34 @@ class VerifyIntegrityTests(unittest.TestCase):
         self.assertTrue(checks["alignment_ok"])
         self.assertTrue(checks["has_tables"])
         self.assertTrue(checks["lists_ok"])
+        self.assertTrue(checks["non_list_bullets_ok"])
         self.assertTrue(checks["tables_ok"])
+
+    def test_detects_ordinary_paragraph_with_inherited_bullet(self):
+        elements, title, heading, _old_body = base_elements()
+        new_heading = _paragraph(
+            "1 New", start=heading["startIndex"], style="HEADING_1"
+        )
+        body = _paragraph(
+            "Body", start=new_heading["endIndex"], style="NORMAL_TEXT"
+        )
+        body["paragraph"]["bullet"] = {"listId": "kix.x", "nestingLevel": 0}
+        tail = {
+            "startIndex": body["endIndex"],
+            "endIndex": body["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        session, _ = open_session()
+        session.builder.add_heading("1 New", level=1)
+        session.builder.add_paragraph("Body")
+        with patch(
+            "gwscli_wrapper.writing_docs._fetch_resource",
+            return_value=self._final_payload(
+                [title, new_heading, body, tail], "r2"
+            ),
+        ):
+            checks = session.verify()
+        self.assertFalse(checks["non_list_bullets_ok"])
 
     def test_detects_missing_front_matter(self):
         elements, title, heading, old_body = base_elements()
@@ -971,6 +998,134 @@ class RegressionDefectTests(unittest.TestCase):
         self.assertEqual(len(deletes), 1)
         delete_range = deletes[0]["deleteContentRange"]["range"]
         self.assertEqual(delete_range["endIndex"], old_body["endIndex"] - 1)
+
+    def test_compile_formatting_resets_bullets_before_list_styles(self):
+        elements, title, heading, _old_body = base_elements()
+        session, _ = open_session()
+        session.builder.add_heading("1 New", level=1)
+        session.builder.add_bullet_list(["first", "second"])
+        new_heading = _paragraph(
+            "1 New", start=heading["startIndex"], style="HEADING_1"
+        )
+        first = _paragraph("first", start=new_heading["endIndex"])
+        second = _paragraph("second", start=first["endIndex"])
+        tail = {
+            "startIndex": second["endIndex"],
+            "endIndex": second["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        generated = [title, new_heading, first, second, tail]
+        styles, table_fill = session.renderer.compile_formatting(generated, 1)
+        self.assertFalse(table_fill)
+        types = [next(iter(request)) for request in styles]
+        self.assertIn("deleteParagraphBullets", types)
+        create_indices = [
+            index
+            for index, kind in enumerate(types)
+            if kind == "createParagraphBullets"
+        ]
+        self.assertTrue(create_indices)
+        self.assertLess(types.index("deleteParagraphBullets"), min(create_indices))
+        reset = styles[types.index("deleteParagraphBullets")][
+            "deleteParagraphBullets"
+        ]["range"]
+        self.assertEqual(
+            reset,
+            {
+                "startIndex": session.regen_start_index,
+                "endIndex": tail["endIndex"] - 1,
+            },
+        )
+
+    def test_compile_formatting_reset_includes_tab_id(self):
+        elements, title, heading, _old_body = base_elements()
+        pre = tabbed_payload(elements, revision="r1", tab_id="t1")
+        with patch(
+            "gwscli_wrapper.writing_docs.document_writer.run_gwscli_json",
+            return_value=pre,
+        ):
+            session = writer.DocumentSession.open(
+                "doc-1", tab_id="t1", timeout=30
+            )
+        session.builder.add_bullet_list(["item"])
+        item = _paragraph("item", start=heading["startIndex"])
+        tail = {
+            "startIndex": item["endIndex"],
+            "endIndex": item["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        styles, _table_fill = session.renderer.compile_formatting(
+            [title, item, tail], 1
+        )
+        reset_requests = [
+            request for request in styles if "deleteParagraphBullets" in request
+        ]
+        self.assertEqual(len(reset_requests), 1)
+        reset = reset_requests[0]["deleteParagraphBullets"]["range"]
+        self.assertEqual(reset["tabId"], "t1")
+        self.assertEqual(reset["startIndex"], session.regen_start_index)
+        self.assertEqual(reset["endIndex"], tail["endIndex"] - 1)
+
+    def test_table_fill_final_style_batch_reemits_reset_and_list_styles(self):
+        elements, title, heading, _old_body = base_elements()
+        session, _ = open_session()
+        session.builder.add_heading("1 Data", level=1)
+        session.builder.add_bullet_list(["item"])
+        session.builder.add_table(["Name", "Value"], [["A", "1"]])
+        marker = heading["startIndex"]
+        para = _paragraph("1 Data", start=marker, style="HEADING_1")
+        listed = _paragraph("item", start=para["endIndex"])
+        listed["paragraph"]["bullet"] = {"listId": "kix.x", "nestingLevel": 0}
+        table = _table_element(listed["endIndex"], [["", ""], ["", ""]])
+        tail = {
+            "startIndex": table["endIndex"],
+            "endIndex": table["endIndex"] + 1,
+            "sectionBreak": {},
+        }
+        after_structure = [title, para, listed, table, tail]
+        calls = []
+
+        def fake_run(arguments, **kwargs):
+            calls.append(arguments)
+            return run_result(payload_with(after_structure, "r5"))
+
+        with patch(
+            "gwscli_wrapper.writing_docs.document_writer.shutil.which",
+            return_value="gwscli",
+        ), patch(
+            "gwscli_wrapper.writing_docs.document_writer.subprocess.run",
+            side_effect=fake_run,
+        ), patch(
+            "gwscli_wrapper.writing_docs.document_writer._fetch_resource",
+            side_effect=[
+                payload_with(elements),
+                payload_with(after_structure, "r2"),
+                payload_with(after_structure, "r3"),
+                payload_with(after_structure, "r4"),
+            ],
+        ):
+            session.save()
+        self.assertEqual(len(calls), 3)
+
+        def batch(arguments):
+            return [
+                json.loads(arguments[index + 1])
+                for index, token in enumerate(arguments)
+                if token == "--requests"
+            ]
+
+        final_batch = batch(calls[-1])
+        types = [next(iter(request)) for request in final_batch]
+        self.assertIn("deleteParagraphBullets", types)
+        self.assertIn("createParagraphBullets", types)
+        self.assertLess(
+            types.index("deleteParagraphBullets"),
+            types.index("createParagraphBullets"),
+        )
+        self.assertNotIn(
+            "deleteParagraphBullets",
+            [next(iter(request)) for request in batch(calls[1])],
+        )
 
     def test_empty_header_cell_produces_no_empty_text_style(self):
         session, _ = open_session()

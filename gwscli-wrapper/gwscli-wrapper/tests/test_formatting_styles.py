@@ -903,6 +903,7 @@ class DefaultRequestSnapshotTests(unittest.TestCase):
         self.assertEqual(
             keys,
             [
+                "deleteParagraphBullets",
                 "updateParagraphStyle",
                 "updateParagraphStyle",
                 "updateParagraphStyle",
@@ -1932,8 +1933,9 @@ class StyledSavePipelineTests(unittest.TestCase):
         )
         kinds = [next(iter(request)) for request in style_batch]
         self.assertEqual(
-            kinds[:4],
+            kinds[:5],
             [
+                "deleteParagraphBullets",
                 "updateParagraphStyle",
                 "updateTextStyle",
                 "updateParagraphStyle",
@@ -1941,7 +1943,7 @@ class StyledSavePipelineTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            style_batch[3]["updateTextStyle"]["textStyle"],
+            style_batch[4]["updateTextStyle"]["textStyle"],
             {
                 "fontSize": {"magnitude": 11, "unit": "PT"},
                 "weightedFontFamily": {"fontFamily": "Arial"},
