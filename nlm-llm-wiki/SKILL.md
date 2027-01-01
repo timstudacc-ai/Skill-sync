@@ -27,6 +27,8 @@ project memory replication.
 The package is a Python project with console scripts.
 
 - Python 3.10 or newer.
+- `markdown-it-py==3.0.0` for Markdown parsing. `run.sh` installs it into the
+  editable virtual environment from `pyproject.toml`.
 - `nlm` on `PATH` (version 0.21.3 or compatible newer). The wrapper uses the
   active `nlm` profile; no profile flag is exposed.
 - `gwscli` on `PATH` (version 1.0.24 or compatible newer).
@@ -491,6 +493,6 @@ Preflight runs before any remote write for all three commands. It checks that
   `writing/blocks.py` (`InlineRun`, `HeadingBlock`, `ParagraphBlock`,
   `ListBlock`, `TableBlock`, `CodeBlock`, `RuleBlock`). Moving them into
   `gwscli-wrapper` is tracked in `nlm-llm-wiki/TODO.md`.
-- The package uses the Python standard library and `gwscli-wrapper` (which
-  provides Pillow transitively); no other third-party dependencies are
-  required. Offline unit tests exist under `nlm-llm-wiki/tests/`.
+- The package uses the Python standard library, `gwscli-wrapper` (which
+  provides Pillow transitively), and `markdown-it-py==3.0.0` for Markdown
+  parsing. Offline unit tests exist under `nlm-llm-wiki/tests/`.

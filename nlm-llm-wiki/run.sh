@@ -103,12 +103,12 @@ repair_venv() {
 ensure_venv
 repair_venv
 
-if ! "$python" -c 'import gwscli_wrapper, nlm_llm_wiki' >/dev/null 2>&1; then
+if ! "$python" -c 'import gwscli_wrapper, nlm_llm_wiki, markdown_it' >/dev/null 2>&1; then
     install_editable
     repair_venv
 fi
 
-if ! "$python" -c 'import gwscli_wrapper, nlm_llm_wiki' >/dev/null 2>&1; then
+if ! "$python" -c 'import gwscli_wrapper, nlm_llm_wiki, markdown_it' >/dev/null 2>&1; then
     fallback="$skill_dir/src"
     if [ -n "$wrapper_dir" ]; then
         fallback="$fallback:$wrapper_dir/src"

@@ -165,6 +165,32 @@ class DocumentRenderer:
             *self.compile_insert(marker_index),
         ]
 
+    def _bullet_reset_requests(self, elements: list[Any]) -> list[dict[str, Any]]:
+        """Return the paragraph-bullet reset for the regenerated body range.
+
+        The surviving terminal paragraph keeps the old last content
+        paragraph's bullet properties, and inserted paragraphs inherit them.
+        Clearing the range before named styles and real list bullets are
+        applied prevents every regenerated line from becoming a list item.
+        """
+        start = self._session.regen_start_index
+        if not isinstance(start, int):
+            return []
+        end = _segment_end(elements) - 1
+        if end <= start:
+            return []
+        return [
+            {
+                "deleteParagraphBullets": {
+                    "range": {
+                        "startIndex": start,
+                        "endIndex": end,
+                        **_tab_kwargs(self._session.tab_id),
+                    }
+                }
+            }
+        ]
+
     def compile_formatting(
         self,
         elements: list[Any],
@@ -174,13 +200,16 @@ class DocumentRenderer:
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Locate generated elements by content and compile style requests.
 
-        Returns (style_requests, table_fill_requests). Table fill requests are
-        sorted highest index first so cell text insertion does not shift later
-        targets in the same batch. Elements are matched in document order with
-        a monotonic cursor because Docs only sets indices; text-identical
-        paragraphs elsewhere in the body must not match.
+        Returns (style_requests, table_fill_requests). Style requests start
+        with a bullet reset over the regenerated range so inherited list
+        properties are cleared before named styles and real list bullets are
+        applied. Table fill requests are sorted highest index first so cell
+        text insertion does not shift later targets in the same batch.
+        Elements are matched in document order with a monotonic cursor because
+        Docs only sets indices; text-identical paragraphs elsewhere in the body
+        must not match.
         """
-        style_requests: list[dict[str, Any]] = []
+        style_requests: list[dict[str, Any]] = self._bullet_reset_requests(elements)
         table_fill: list[dict[str, Any]] = []
         table_styles: list[dict[str, Any]] = []
 
