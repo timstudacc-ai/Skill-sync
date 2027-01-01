@@ -1,3 +1,5 @@
+"""Naming rules for Drive titles, folder names, and NotebookLM source types."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,6 +17,23 @@ MAX_PROJECT_NAME_LENGTH = 200
 
 
 def validate_project_name(name: str) -> str:
+    """Validate a project name before it is used as a folder and title.
+
+    Args:
+        name: Candidate project name from the CLI.
+
+    Returns:
+        The name unchanged when valid.
+
+    Raises:
+        UsageError: `project_name_invalid` for empty, padded, overly long,
+            path-like, or control-character names.
+
+    Note:
+        The name becomes a Drive folder title and part of notebook titles, so
+        path separators, `.`/`..`, and control characters are rejected to keep
+        it from escaping the layer folder or corrupting titles.
+    """
     if not isinstance(name, str) or not name.strip():
         raise UsageError(
             "project name must be a non-empty string.",
@@ -49,24 +68,36 @@ def validate_project_name(name: str) -> str:
 
 
 def project_notebook_title(name: str) -> str:
+    """Return the exact title used to find or create the project notebook."""
     return f"{PROJECT_PREFIX}{name}"
 
 
 def mapping_file_title(name: str) -> str:
+    """Return the Drive title of the project's mapping JSON blob."""
     return f"{PROJECT_PREFIX}{name}{MAPPING_SUFFIX}"
 
 
 def relative_path(root: Path, path: Path) -> str:
+    """Return the POSIX relative path used as the Drive and source title.
+
+    Forward slashes are forced so titles stay identical on non-POSIX hosts.
+    """
     return Path(path).relative_to(Path(root)).as_posix()
 
 
 def is_project_memory_title(title: str) -> bool:
+    """Return whether a source title belongs to the project-memory namespace.
+
+    Used to ignore unrelated documentation sources in mapped notebooks; only
+    titles under `memory-bank/` or `artifacts/` are wrapper-managed.
+    """
     return title.startswith(f"{MEMORY_BANK_DIR}/") or title.startswith(
         f"{ARTIFACTS_DIR}/"
     )
 
 
 def file_kind_for(path: str | Path) -> FileKind | None:
+    """Classify a path by lowercase suffix; unsupported types return None."""
     suffix = Path(path).suffix.lower()
     if suffix == ".md":
         return FileKind.MARKDOWN
@@ -76,6 +107,11 @@ def file_kind_for(path: str | Path) -> FileKind | None:
 
 
 def source_type_for(kind: FileKind) -> str:
+    """Return the `nlm source add --type` token for a supported file kind.
+
+    Raises:
+        ValueError: If the kind is not a supported `FileKind` member.
+    """
     if kind is FileKind.MARKDOWN:
         return "doc"
     if kind is FileKind.PDF:

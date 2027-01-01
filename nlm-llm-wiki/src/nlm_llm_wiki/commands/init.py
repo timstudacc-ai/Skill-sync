@@ -1,3 +1,5 @@
+"""Initialize or repair the remote project memory layer."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,6 +15,13 @@ from ._common import apply_drive_action, drive_call, validate_and_scan
 
 
 class InitOperation:
+    """Create or repair a project memory layer in Drive and NotebookLM.
+
+    The mapping file is always written last, so an interrupted initialization
+    leaves a partial layer that a rerun with `--override` can detect and
+    repair. Init never deletes remote files or trashes orphans.
+    """
+
     def __init__(self, context: OperationContext) -> None:
         self._context = context
 
@@ -21,6 +30,14 @@ class InitOperation:
         project_name: str,
         existing_mapping: MappingDocument | None,
     ) -> NotebookRef:
+        """Resolve the project notebook, reusing one when safe.
+
+        An existing mapping's notebook ID is validated first so a stale ID is
+        replaced with a new notebook and a warning instead of pointing the
+        layer at a missing notebook. Without a mapping, an exact title match
+        is reused with a warning so a failed init does not create a duplicate;
+        multiple matches are rejected because choosing one is a user decision.
+        """
         context = self._context
         report = context.report
         if existing_mapping is not None:
@@ -61,6 +78,33 @@ class InitOperation:
         *,
         override: bool = False,
     ) -> OperationReport:
+        """Initialize the project layer or repair an existing one.
+
+        Args:
+            local_path: Project memory root containing the topic folders.
+            project_name: Validated project folder and notebook title name.
+            override: Repair or overwrite an existing layer instead of
+                returning the idempotent no-op for a complete layer.
+
+        Returns:
+            Completed report; `changed` is true only when remote work ran.
+
+        Raises:
+            RemoteStateError: `layer_partial`, `notebook_ambiguous`,
+                `duplicate_remote_entry`, or mapping errors.
+            UsageError: Invalid project name.
+            LocalInputError: Invalid local project memory root.
+            AuthenticationError: Missing or expired credentials.
+
+        A complete existing layer returns an idempotent report with
+        `changed=false` and performs no remote writes unless `override` is
+        set. A project folder without a mapping file is rejected without
+        `override` because a partial layer would hide a failed init; with
+        `override` the existing folder, folder IDs, and documentation notebook
+        IDs are preserved and the missing parts are repaired. Mapping is
+        created or replaced in place after files replicate and the project
+        notebook syncs. Documentation notebooks are never synced here.
+        """
         context = self._context
         report = context.report
         snapshot = validate_and_scan(context, local_path, project_name)

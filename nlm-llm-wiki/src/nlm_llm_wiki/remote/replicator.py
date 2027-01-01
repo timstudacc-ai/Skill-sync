@@ -1,3 +1,9 @@
+"""Replicate supported local files into Drive and trash orphaned remote files.
+
+Existing files are updated in place so their Drive file IDs stay stable and
+NotebookLM Drive source references remain valid.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -24,6 +30,12 @@ PDF_MIME_TYPE = "application/pdf"
 
 @dataclass(frozen=True)
 class DriveAction:
+    """Outcome of replicating one local file.
+
+    `action` is `created`, `updated`, or `failed`; a failure carries the
+    report error code and message recorded as an item error.
+    """
+
     relative_path: str
     action: str
     drive_file_id: str | None = None
@@ -32,6 +44,8 @@ class DriveAction:
 
 
 class DriveReplicator:
+    """Creates or updates Drive files and trashes orphans on request."""
+
     def __init__(
         self,
         drive: DriveOperations,
@@ -43,6 +57,7 @@ class DriveReplicator:
         self._doc_writer = doc_writer
 
     def _call(self, operation: str, function: object, *args: object, **kwargs: object) -> object:
+        """Run one Drive call and translate gwscli failures."""
         try:
             return function(*args, **kwargs)
         except GwscliError as error:
@@ -58,6 +73,25 @@ class DriveReplicator:
         remote_files: dict[str, DriveFile],
         folder_cache: dict[str, str],
     ) -> DriveAction:
+        """Replicate one local file and return its outcome without raising.
+
+        Args:
+            local_file: Scanned local file to replicate.
+            project_folder: Drive project folder that parents the file tree.
+            remote_files: Remote title index, updated in place when a file is
+                created so the same run's expected-source computation sees it.
+            folder_cache: Shared folder-path cache updated in place.
+
+        Returns:
+            `created`/`updated` action, or `failed` carrying the error code
+            for item-scoped failures.
+
+        Note:
+            Authentication and remote-state errors propagate because they
+            affect every subsequent file; document-render, tool, and local
+            read failures stay local to this file so the remaining files can
+            still replicate.
+        """
         relative = local_file.relative_path
         remote = remote_files.get(relative)
         parent_dir = relative.rsplit("/", 1)[0] if "/" in relative else ""
@@ -124,6 +158,12 @@ class DriveReplicator:
         remote_files: dict[str, DriveFile],
         folder_cache: dict[str, str],
     ) -> DriveAction:
+        """Create a native Doc from Markdown or rewrite an existing body.
+
+        A remote file at the same title with a different MIME type is reported
+        as `remote_type_conflict` and left untouched, because overwriting it
+        would destroy a remote object of another type.
+        """
         relative = local_file.relative_path
         if remote is not None and remote.mime_type != DOCUMENT_MIME_TYPE:
             return DriveAction(
@@ -178,6 +218,11 @@ class DriveReplicator:
         remote_files: dict[str, DriveFile],
         folder_cache: dict[str, str],
     ) -> DriveAction:
+        """Upload a PDF blob or replace an existing PDF revision.
+
+        A remote file at the same title with a different MIME type is reported
+        as `remote_type_conflict` and left untouched.
+        """
         relative = local_file.relative_path
         if remote is not None and remote.mime_type != PDF_MIME_TYPE:
             return DriveAction(
@@ -228,6 +273,21 @@ class DriveReplicator:
         *,
         confirm: bool,
     ) -> list[OrphanFile]:
+        """Trash each orphaned Drive file and report the outcome per file.
+
+        Args:
+            orphans: Remote files with no matching local path.
+            confirm: Forwarded to the Drive trash guard; callers pass true
+                only when the explicit `--prune` flag was requested.
+
+        Returns:
+            One result per orphan in sorted title order, with `trashed` or
+            `failed` action; a failure carries the tool message.
+
+        Note:
+            Auth and remote-state errors propagate. Other tool failures stay
+            on the individual orphan so the remaining files still process.
+        """
         results: list[OrphanFile] = []
         for orphan in sorted(orphans, key=lambda item: item.title):
             try:

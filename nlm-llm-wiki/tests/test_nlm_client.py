@@ -1,3 +1,5 @@
+"""Offline tests for the nlm CLI adapter and its error mapping."""
+
 from __future__ import annotations
 
 import json

@@ -1,3 +1,5 @@
+"""Offline tests for domain naming, mapping, models, and local scanning."""
+
 from __future__ import annotations
 
 import tempfile

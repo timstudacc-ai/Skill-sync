@@ -1,3 +1,5 @@
+"""Offline tests for CLI argument parsing, reports, and exit codes."""
+
 from __future__ import annotations
 
 import io

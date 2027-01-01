@@ -1,3 +1,5 @@
+"""Helpers shared by command operations: scan validation and report updates."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -22,6 +24,13 @@ def validate_and_scan(
     local_path: Path,
     project_name: str,
 ) -> LocalMemorySnapshot:
+    """Validate the project name, scan local memory, and account for it.
+
+    Returns the snapshot while recording scan counts and skip warnings in the
+    report. Skipped entries become warnings so users see why files were left
+    out of replication. Running before any remote call keeps local errors
+    from leaving partial remote state.
+    """
     validate_project_name(project_name)
     snapshot = context.scanner.scan(local_path)
     report = context.report
@@ -44,6 +53,12 @@ def validate_and_scan(
 
 
 def apply_drive_action(report: Any, action: DriveAction) -> None:
+    """Fold one replication outcome into the report.
+
+    Created and updated actions bump their counters and mark the report
+    changed; every other action is recorded as an item error with fallback
+    code and message so no failure is silently dropped.
+    """
     if action.action == "created":
         report.increment("drive_files_created", 1)
         report.set_changed(True)
@@ -66,6 +81,11 @@ def drive_call(
     *args: Any,
     **kwargs: Any,
 ) -> Any:
+    """Run one gwscli-backed Drive call with layer error translation.
+
+    Used where an operation calls the Drive client directly, such as folder
+    creation during init when the repository's locate step is read-only.
+    """
     try:
         return function(*args, **kwargs)
     except GwscliError as error:

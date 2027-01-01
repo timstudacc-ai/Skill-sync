@@ -1,3 +1,5 @@
+"""Offline tests for Drive layer resolution and mapping file access."""
+
 from __future__ import annotations
 
 import json

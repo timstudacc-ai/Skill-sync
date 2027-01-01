@@ -1,3 +1,5 @@
+"""Update an existing remote project memory layer and its mapped notebooks."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,6 +14,8 @@ from ._common import apply_drive_action, validate_and_scan
 
 
 class UpdateOperation:
+    """Refresh Drive files, handle orphans, and sync every mapped notebook."""
+
     def __init__(self, context: OperationContext) -> None:
         self._context = context
 
@@ -22,6 +26,34 @@ class UpdateOperation:
         *,
         prune: bool = False,
     ) -> OperationReport:
+        """Update an existing layer and synchronize all mapped notebooks.
+
+        Args:
+            local_path: Project memory root containing the topic folders.
+            project_name: Project folder name to locate in Drive.
+            prune: Trash orphaned Drive files; when false they are reported
+                with action `reported` and left untouched.
+
+        Returns:
+            Completed report; item and notebook failures are recorded rather
+            than raised, and `changed` is true once the run proceeds.
+
+        Raises:
+            RemoteStateError: `layer_missing`, mapping errors, or duplicate
+                remote entries.
+            UsageError: Invalid project name.
+            LocalInputError: Invalid local project memory root.
+            AuthenticationError: Missing or expired credentials.
+
+        Requires a complete layer and mapping; update never creates missing
+        layer folders. Orphans are reported with action `reported` and left
+        untouched unless `prune` is true, which trashes them and records a
+        per-file item error on failure. The notebook order is project first,
+        then documentation notebooks deduplicated by ID, so duplicate mapping
+        entries do not trigger a double sync. A failing notebook is recorded
+        and other notebooks still sync. Source sync runs even when no file
+        changed, so `changed` becomes true once the run proceeds.
+        """
         context = self._context
         report = context.report
         snapshot = validate_and_scan(context, local_path, project_name)

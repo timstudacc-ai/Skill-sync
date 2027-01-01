@@ -1,3 +1,9 @@
+"""Resolve and manipulate the Drive side of a project memory layer.
+
+Owns layer folder lookup, remote tree indexing, and mapping-file reads and
+writes; all gwscli failures are translated to layer errors here.
+"""
+
 from __future__ import annotations
 
 from typing import Any
@@ -18,14 +24,21 @@ from .errors import translate_drive_error
 
 FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 JSON_MIME_TYPE = "application/json"
+# Drive alias for My Drive, used as the parent of the fixed layer root folder.
 ROOT_PARENT_ID = "root"
 
 
 class LayerRepository:
+    """Owns Drive lookups and mutations for the layer layout.
+
+    Raises typed layer errors instead of leaking `GwscliError` to callers.
+    """
+
     def __init__(self, drive: DriveOperations) -> None:
         self._drive = drive
 
     def _call(self, operation: str, function: Any, *args: Any, **kwargs: Any) -> Any:
+        """Run one Drive call and translate gwscli failures."""
         try:
             return function(*args, **kwargs)
         except GwscliError as error:
@@ -38,6 +51,22 @@ class LayerRepository:
         create_root: bool = False,
         create_project: bool = False,
     ) -> RemoteLayerState:
+        """Find the layer root, project folder, and mapping file.
+
+        Args:
+            project_name: Project folder and mapping title component.
+            create_root: Create the fixed layer root folder when missing.
+            create_project: Create the project folder when the root exists.
+
+        Returns:
+            Resolved layer state with empty tree indexes; scanning is a
+            separate step. Missing folders are returned as `None` so callers
+            can distinguish fresh, partial, and complete layers.
+
+        Note:
+            The create flags default to false so update and insert detect a
+            missing layer instead of silently creating one.
+        """
         root_folder = self._call(
             "child lookup",
             self._drive.find_child,
@@ -91,6 +120,18 @@ class LayerRepository:
         relative_dir: str,
         folder_cache: dict[str, str],
     ) -> str:
+        """Ensure a nested folder path exists and return its Drive ID.
+
+        Args:
+            project_folder_id: Drive ID of the project folder.
+            relative_dir: POSIX relative directory path under the project.
+            folder_cache: Shared relative-path to Drive-ID cache updated in
+                place to avoid repeating lookups within one command.
+
+        Returns:
+            Drive ID of the final folder segment, or the project folder ID
+            when the path is empty.
+        """
         current_id = project_folder_id
         current_path = ""
         for part in [part for part in relative_dir.split("/") if part]:
@@ -123,6 +164,21 @@ class LayerRepository:
         *,
         required: bool,
     ) -> MappingDocument | None:
+        """Download and validate the mapping file.
+
+        Args:
+            project_folder_id: Drive ID of the project folder.
+            project_name: Expected project name for mismatch detection.
+            required: Raise `RemoteStateError` instead of returning `None`
+                when the mapping file is absent.
+
+        Returns:
+            Parsed mapping document, or `None` when optional and absent.
+
+        Raises:
+            RemoteStateError: `mapping_missing` when required and absent, plus
+                `mapping_invalid` or `mapping_project_mismatch` from parsing.
+        """
         mapping_file = self._call(
             "child lookup",
             self._drive.find_child,
@@ -147,6 +203,11 @@ class LayerRepository:
         project_folder_id: str,
         document: MappingDocument,
     ) -> DriveFile:
+        """Create the mapping JSON blob with type conversion disabled.
+
+        Conversion must stay off so the mapping remains an `application/json`
+        blob rather than becoming a native Google Doc.
+        """
         return self._call(
             "file creation",
             self._drive.create_text_file,
@@ -162,6 +223,7 @@ class LayerRepository:
         mapping_file_id: str,
         document: MappingDocument,
     ) -> None:
+        """Rewrite the mapping blob in place, keeping the same Drive file ID."""
         self._call(
             "text revision upload",
             self._drive.replace_text_file,
@@ -175,6 +237,28 @@ class LayerRepository:
         project_folder_id: str,
         folder_cache: dict[str, str],
     ) -> tuple[dict[str, str], dict[str, DriveFile]]:
+        """Index remote folders and files under the two topic folders.
+
+        Args:
+            project_folder_id: Drive ID of the project folder.
+            folder_cache: Shared folder-path cache populated as folders are
+                discovered.
+
+        Returns:
+            Folder paths mapped to Drive IDs and Drive file titles mapped to
+            file metadata. Only `memory-bank/` and `artifacts/` subtrees are
+            scanned because the mapping file and stray root files are not part
+            of the replicated namespace.
+
+        Raises:
+            RemoteStateError: `duplicate_remote_entry` or
+                `duplicate_remote_title` when remote state is ambiguous.
+
+        Note:
+            A missing topic folder is treated as empty so later replication
+            can create it. Duplicate titles are fatal because titles are the
+            only matching key between Drive and NotebookLM.
+        """
         folders: dict[str, str] = {}
         files: dict[str, DriveFile] = {}
 

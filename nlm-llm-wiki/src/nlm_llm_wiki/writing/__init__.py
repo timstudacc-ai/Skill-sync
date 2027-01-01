@@ -1,3 +1,5 @@
+"""Markdown parsing and native Google Docs rendering."""
+
 from .blocks import (
     CodeBlock,
     HeadingBlock,

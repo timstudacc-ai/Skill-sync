@@ -1,3 +1,5 @@
+"""Offline tests for executable and authentication preflight checks."""
+
 from __future__ import annotations
 
 import unittest

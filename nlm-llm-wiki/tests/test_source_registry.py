@@ -1,3 +1,5 @@
+"""Offline tests for expected source, conflict, and dangling source logic."""
+
 from __future__ import annotations
 
 import unittest

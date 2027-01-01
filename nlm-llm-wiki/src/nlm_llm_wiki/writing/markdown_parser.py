@@ -1,3 +1,9 @@
+"""Minimal Markdown-to-block parser for the constructs the Docs writer renders.
+
+Unsupported constructs degrade to literal text rather than being dropped, so
+no source content silently disappears from the replicated Drive document.
+"""
+
 from __future__ import annotations
 
 import re
@@ -33,6 +39,11 @@ _LINK_RE = re.compile(r"^\[([^\]]+)\]\(([^)]+)\)$")
 
 
 def _clean_inline(text: str) -> str:
+    """Strip inline Markdown markers to readable plain text.
+
+    Underscore emphasis requires non-word boundaries so `snake_case`
+    identifiers survive unchanged.
+    """
     cleaned = re.sub(r"`([^`]+)`", r"\1", text)
     cleaned = re.sub(r"\*\*(.+?)\*\*", r"\1", cleaned)
     cleaned = re.sub(r"__(.+?)__", r"\1", cleaned)
@@ -47,6 +58,13 @@ def _clean_inline(text: str) -> str:
 
 
 def _parse_inline(text: str) -> tuple[str, tuple[InlineRun, ...]]:
+    """Split inline text into plain text and link-preserving runs.
+
+    Returns:
+        The joined plain text and, only when at least one link exists, the
+        ordered runs containing both plain and linked spans. Images stay
+        literal text because the writer does not upload extra Drive resources.
+    """
     plain_parts: list[str] = []
     runs: list[InlineRun] = []
     has_link = False
@@ -91,11 +109,17 @@ def _parse_inline(text: str) -> tuple[str, tuple[InlineRun, ...]]:
 
 
 def _plain_inline(text: str) -> str:
+    """Return inline display text with markup stripped and links flattened."""
     plain, _runs = _parse_inline(text)
     return plain
 
 
 def _split_table_row(line: str) -> list[str]:
+    """Split a pipe-table row into cells, honoring escaped `\\|` pipes.
+
+    Outer pipes are optional and stripped; an escaped trailing pipe remains
+    cell content rather than a delimiter.
+    """
     row = line.strip()
     if row.startswith("|"):
         row = row[1:]
@@ -106,6 +130,7 @@ def _split_table_row(line: str) -> list[str]:
 
 
 def _is_table_separator(line: str) -> bool:
+    """Recognize a pipe-table delimiter row with colon/dash cells."""
     if "|" not in line:
         return False
     cells = _split_table_row(line)
@@ -115,7 +140,25 @@ def _is_table_separator(line: str) -> bool:
 
 
 class MarkdownBlockParser:
+    """Parse Markdown into blocks that always start with a level-1 heading."""
+
     def parse(self, markdown_text: str, *, fallback_title: str) -> list[Block]:
+        """Parse Markdown text into a normalized block list.
+
+        Args:
+            markdown_text: Raw Markdown content; a leading BOM is ignored.
+            fallback_title: Heading text used when the document does not
+                already start with a level-1 heading.
+
+        Returns:
+            Blocks whose first element is always a level-1 heading.
+
+        Note:
+            The leading H1 invariant is required because the Docs writer needs
+            a top-level regeneration point; without it an in-place update
+            cannot replace the body cleanly. Table rows are padded to the
+            widest row so the rendered table has rectangular cells.
+        """
         text = markdown_text.lstrip("\ufeff")
         lines = text.splitlines()
         blocks: list[Block] = []

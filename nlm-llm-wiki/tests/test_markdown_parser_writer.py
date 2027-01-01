@@ -1,3 +1,5 @@
+"""Offline tests for Markdown block parsing and document writing helpers."""
+
 from __future__ import annotations
 
 import unittest

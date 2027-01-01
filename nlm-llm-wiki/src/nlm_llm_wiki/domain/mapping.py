@@ -1,3 +1,10 @@
+"""Mapping-file schema, validation, and deterministic serialization.
+
+The mapping document is the only persistent state the wrapper keeps in Drive.
+It stores notebook IDs and metadata only; local paths and per-file IDs are
+deliberately absent so the layer stays machine-agnostic.
+"""
+
 from __future__ import annotations
 
 import json
@@ -6,11 +13,20 @@ from datetime import datetime, timezone
 
 from .errors import RemoteStateError
 
+# Parsing requires exact equality, so an unknown version is rejected rather
+# than interpreted with the wrong field contract.
 SCHEMA_VERSION = 1
 
 
 @dataclass(frozen=True)
 class MappingDocument:
+    """Parsed content of the per-project mapping JSON file.
+
+    Note:
+        The document never stores local paths, Drive file IDs, or NotebookLM
+        source IDs because those values are machine- or run-specific.
+    """
+
     schema_version: int
     project_name: str
     project_notebook_id: str
@@ -19,6 +35,11 @@ class MappingDocument:
 
 
 def _utc_timestamp(now: datetime | None = None) -> str:
+    """Format `now` (or the current time) as UTC ISO 8601 with a `Z` suffix.
+
+    A naive datetime is treated as UTC so callers can pass either aware or
+    naive values without producing an offset other than `Z`.
+    """
     moment = now if now is not None else datetime.now(timezone.utc)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
@@ -31,6 +52,7 @@ def _utc_timestamp(now: datetime | None = None) -> str:
 
 
 def _validate_non_empty_string(value: object, field: str) -> str:
+    """Reject a missing or blank mapping field with `mapping_invalid`."""
     if not isinstance(value, str) or not value.strip():
         raise RemoteStateError(
             f"Mapping field {field!r} must be a non-empty string.",
@@ -41,6 +63,28 @@ def _validate_non_empty_string(value: object, field: str) -> str:
 
 
 def parse_mapping(text: str, *, expected_project_name: str) -> MappingDocument:
+    """Parse and validate a mapping file against the expected project.
+
+    Args:
+        text: Raw JSON content downloaded from the mapping file.
+        expected_project_name: Project the command is operating on; a mapping
+            for a different project is rejected so a name collision cannot
+            rewire another project's notebooks.
+
+    Returns:
+        The validated mapping document with duplicated documentation IDs
+        collapsed while preserving first-seen order.
+
+    Raises:
+        RemoteStateError: `mapping_invalid` for malformed JSON, wrong schema
+            version, or wrong field types; `mapping_project_mismatch` when the
+            stored project name differs from the requested one.
+
+    Note:
+        Unknown fields are ignored on read and dropped on write, so a newer
+        writer's fields do not break an older reader. `bool` is rejected as
+        `schema_version` explicitly because it is a subclass of `int`.
+    """
     try:
         payload = json.loads(text)
     except (json.JSONDecodeError, TypeError) as error:
@@ -110,6 +154,17 @@ def serialize_mapping(
     *,
     now: datetime | None = None,
 ) -> str:
+    """Serialize a mapping document to canonical JSON text.
+
+    Args:
+        document: Mapping content to write.
+        now: Timestamp source for `updated_at`; defaults to current UTC time.
+
+    Returns:
+        Pretty-printed JSON with sorted keys, a sorted and deduplicated
+        documentation notebook list, a fresh `updated_at`, and a trailing
+        newline. Unknown fields are never carried through.
+    """
     payload = {
         "schema_version": SCHEMA_VERSION,
         "project_name": document.project_name,

@@ -1,3 +1,9 @@
+"""Scan a local project memory root into an immutable snapshot.
+
+The scanner owns validation of the root and the two topic folders and reads
+only filesystem metadata; file contents are read later during replication.
+"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,7 +19,29 @@ from ..domain.naming import (
 
 
 class LocalMemoryScanner:
+    """Validate a project memory root and index its files and folders."""
+
     def scan(self, root: Path) -> LocalMemorySnapshot:
+        """Build the snapshot used for Drive replication and orphan detection.
+
+        Args:
+            root: Project memory root; must contain real `memory-bank/` and
+                `artifacts/` directories.
+
+        Returns:
+            Snapshot with supported files, directories, every local file path,
+            and skipped entries, all sorted deterministically.
+
+        Raises:
+            LocalInputError: When the root is missing, is not a directory, or
+                either topic folder is missing, not a directory, or a symlink.
+
+        Note:
+            Symlinks are recorded as skipped rather than followed, keeping
+            replication confined to the validated root. Keeping only metadata
+            here means an unreadable or non-UTF-8 file fails as one item error
+            during replication instead of aborting the whole scan.
+        """
         root_path = Path(root).expanduser()
         if not root_path.exists():
             raise LocalInputError(
@@ -66,6 +94,9 @@ class LocalMemoryScanner:
                 if not entry.is_file():
                     skipped.append(SkippedItem(rel, "unsupported_file_type"))
                     continue
+                # Recorded before the kind check so an unsupported local file
+                # still protects a remote file with the same title from being
+                # reported as an orphan.
                 all_paths.add(rel)
                 kind = file_kind_for(entry)
                 if kind is None:

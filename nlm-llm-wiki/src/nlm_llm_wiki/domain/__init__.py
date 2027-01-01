@@ -1,3 +1,9 @@
+"""Domain models, errors, naming rules, and mapping serialization.
+
+Nothing in this package performs I/O; every module depends only on the
+standard library and the shared Drive file type.
+"""
+
 from .errors import (
     AuthenticationError,
     DocumentRenderError,

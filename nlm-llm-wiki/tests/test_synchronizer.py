@@ -1,3 +1,5 @@
+"""Offline tests for NotebookLM source synchronization and retries."""
+
 from __future__ import annotations
 
 import unittest

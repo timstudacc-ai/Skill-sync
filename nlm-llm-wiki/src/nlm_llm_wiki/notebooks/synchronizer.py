@@ -1,3 +1,10 @@
+"""Synchronize one NotebookLM notebook's project-memory Drive sources.
+
+The sequence adds missing sources, verifies their titles, and force-syncs all
+expected sources by explicit ID; notebook-level failures are recorded so other
+notebooks in the same command can still synchronize.
+"""
+
 from __future__ import annotations
 
 import time
@@ -18,13 +25,22 @@ from ..domain.models import (
 from .nlm_client import NlmClient
 from .source_registry import SourceRegistry
 
+# Native Docs with slash-containing titles can briefly report as `Untitled`
+# right after an add, so the title check retries a few times before failing.
 DEFAULT_TITLE_VERIFY_ATTEMPTS = 5
 DEFAULT_TITLE_VERIFY_DELAY = 2.0
+# Bounds the `--source-ids` argument length and per-request source count.
 DEFAULT_SYNC_CHUNK_SIZE = 20
 
 
 @dataclass(frozen=True)
 class NotebookSyncResult:
+    """Per-notebook outcome folded into the command report.
+
+    Errors from this notebook are stored both here and at the report top
+    level; `conflicts` holds human-readable conflict labels.
+    """
+
     notebook_id: str
     role: str
     sources_added: int
@@ -36,6 +52,8 @@ class NotebookSyncResult:
 
 
 class NotebookSynchronizer:
+    """Synchronizes project-memory sources into one notebook at a time."""
+
     def __init__(
         self,
         nlm: NlmClient,
@@ -67,6 +85,7 @@ class NotebookSynchronizer:
         }
 
     def _add_type(self, source: ExpectedSource) -> str:
+        """Map the listing source type to the `nlm source add --type` token."""
         if source.source_type in ("google_docs", "doc"):
             return "doc"
         return "pdf"
@@ -80,6 +99,32 @@ class NotebookSynchronizer:
         add_missing: bool = True,
         title: str = "",
     ) -> NotebookSyncResult:
+        """Bring one notebook's project-memory sources to the expected state.
+
+        Args:
+            notebook_id: Target NotebookLM notebook ID.
+            expected: Expected sources keyed by relative-path title.
+            role: `project` or `documentation`, copied into the result.
+            add_missing: Register expected sources absent from the notebook;
+                false restricts the run to syncing existing sources.
+            title: Display title for the report entry when resolved.
+
+        Returns:
+            Per-notebook counts, conflicts, dangling sources, and errors.
+
+        Raises:
+            AuthenticationError: Propagates because an expired login cannot
+                be fixed per notebook and remaining work would fail too.
+
+        Note:
+            Notebook-not-found and tool failures become recorded errors so
+            other notebooks still synchronize. Every expected source is synced
+            by explicit ID because `nlm source sync` without IDs selects only
+            sources NotebookLM considers stale. An ambiguous add failure is
+            re-listed before at most one retry because a blind replay creates
+            duplicate sources. The returned count mismatch is recorded because
+            exit code 0 alone does not prove sync.
+        """
         errors: list[dict[str, object]] = []
         try:
             existing = self._nlm.list_drive_sources(notebook_id)
@@ -174,6 +219,8 @@ class NotebookSynchronizer:
                     )
                     continue
                 except ExternalToolError as error:
+                    # The add may have succeeded despite the error; read back
+                    # before deciding whether a retry is safe.
                     try:
                         live_sources = self._nlm.list_drive_sources(
                             notebook_id
@@ -345,6 +392,23 @@ class NotebookSynchronizer:
         expected_title: str,
         fallback_sources: list[NotebookSource],
     ) -> tuple[bool, list[NotebookSource], ExternalToolError | None]:
+        """Re-list notebook sources until the added source title settles.
+
+        Args:
+            notebook_id: Notebook holding the added source.
+            source_id: ID returned by the add call.
+            expected_title: Relative-path title the source should report.
+            fallback_sources: Source list to return if every listing fails.
+
+        Returns:
+            A tuple of the verification result, the latest source list (used
+            by the caller for subsequent sync), and the last listing error if
+            the final attempt failed.
+
+        Note:
+            The delay exists because slash-titled native Docs can briefly
+            report `Untitled` right after being added.
+        """
         latest = fallback_sources
         last_error: ExternalToolError | None = None
         for attempt in range(self._title_verify_attempts):

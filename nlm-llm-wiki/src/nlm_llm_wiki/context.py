@@ -1,3 +1,5 @@
+"""Runtime dependency bundle assembled once per CLI invocation."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -15,6 +17,12 @@ from .writing.document_writer import MarkdownDocumentWriter
 
 @dataclass
 class OperationContext:
+    """Collaborators shared by one command run and the report they mutate.
+
+    The report is part of the context because every layer records outcomes
+    into the same envelope instead of returning nested results upward.
+    """
+
     drive: DriveOperations
     nlm: NlmClient
     repository: LayerRepository
@@ -35,6 +43,12 @@ def create_context(
     scanner: LocalMemoryScanner | None = None,
     doc_writer: MarkdownDocumentWriter | None = None,
 ) -> OperationContext:
+    """Assemble the dependency graph for one command run.
+
+    Each collaborator can be supplied by the caller so offline tests replace
+    the Drive, NotebookLM, and filesystem boundaries without touching the
+    remote account; omitted collaborators are built with production defaults.
+    """
     drive_ops = drive or DriveOperations()
     nlm_client = nlm or NlmClient()
     repository_layer = repository or LayerRepository(drive_ops)

@@ -1,3 +1,9 @@
+"""Render parsed Markdown into native Google Docs bodies.
+
+Native Docs are rewritten in place through the shared document session so
+their Drive file ID, and therefore NotebookLM source references, stay valid.
+"""
+
 from __future__ import annotations
 
 import re
@@ -19,10 +25,14 @@ from .blocks import (
 from .markdown_parser import MarkdownBlockParser
 
 _H1_RE = re.compile(r"^\s{0,3}#\s+\S")
+# Code blocks render as monospace paragraphs because the Docs builder has no
+# code-block primitive.
 _CODE_STYLE = TextStyle(font_family="Courier New", font_size=10)
 
 
 class MarkdownDocumentWriter:
+    """Prepares Markdown for Drive import and replaces native Doc bodies."""
+
     def __init__(self, parser: MarkdownBlockParser | None = None) -> None:
         self._parser = parser or MarkdownBlockParser()
 
@@ -32,6 +42,21 @@ class MarkdownDocumentWriter:
         *,
         fallback_title: str,
     ) -> str:
+        """Ensure Markdown sent for Drive conversion begins with an H1.
+
+        Args:
+            markdown_text: Raw local Markdown content.
+            fallback_title: Text for the prepended H1 when none exists.
+
+        Returns:
+            The original text, minus a BOM, or the text with a synthesized
+            `# <fallback_title>` heading prepended.
+
+        Note:
+            The rule matches `MarkdownBlockParser.parse` so the imported Doc
+            and later in-place updates share the same leading-heading
+            structure that the document session requires.
+        """
         text = markdown_text.lstrip("\ufeff")
         pitch = fallback_title.strip() or "Untitled"
         for line in text.splitlines():
@@ -48,6 +73,25 @@ class MarkdownDocumentWriter:
         *,
         fallback_title: str,
     ) -> None:
+        """Replace the body of an existing native Doc from Markdown.
+
+        Args:
+            document_id: Drive ID of the native Doc to rewrite in place.
+            markdown_text: Local Markdown content.
+            fallback_title: Heading text when the document has no H1.
+
+        Raises:
+            AuthenticationError: `auth_expired` with manual login guidance
+                when gwscli authentication is missing.
+            DocumentRenderError: `document_render_failed` when parsing,
+                saving, or verification fails.
+
+        Note:
+            Saving and verification are staged rather than transactional; a
+            failed update can leave an intermediate body that the next update
+            repairs by replacing it again. Verification check names are kept
+            in the error details for diagnosis.
+        """
         try:
             blocks = self._parser.parse(
                 markdown_text, fallback_title=fallback_title
@@ -118,6 +162,11 @@ class MarkdownDocumentWriter:
 
     @staticmethod
     def _add_paragraph(builder: object, block: ParagraphBlock) -> None:
+        """Render a paragraph, using the linked builder when links exist.
+
+        Plain paragraphs use `block.text` directly because the builder has no
+        reason to receive run segments without links.
+        """
         if block.runs and any(run.url for run in block.runs):
             runs: list[object] = []
             for run in block.runs:

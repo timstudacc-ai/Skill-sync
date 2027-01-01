@@ -1,3 +1,10 @@
+"""The wrapper's only adapter for the `nlm` CLI.
+
+Owns subprocess invocation, JSON parsing, mutation pacing, and translation of
+CLI failures into typed layer errors. It never starts a login flow and never
+deletes notebooks or sources.
+"""
+
 from __future__ import annotations
 
 import json
@@ -21,10 +28,34 @@ from ..domain.models import (
     SyncReport,
 )
 
+# Bounds the `--source-ids` argument length and per-call request size.
 DEFAULT_SYNC_CHUNK_SIZE = 20
 
 
 class NlmClient:
+    """Invoke `nlm` notebook and Drive-source commands for the wrapper.
+
+    Args:
+        executable: Explicit `nlm` path; resolved from PATH when omitted.
+        timeout: Timeout for non-add commands.
+        add_timeout: Timeout and `--wait-timeout` for source adds, which wait
+            on NotebookLM processing and can take minutes per source.
+        pacing_seconds: Minimum spacing between mutating calls, matching the
+            CLI's rate guidance.
+        sync_chunk_size: Maximum source IDs per sync invocation.
+        clock: Monotonic clock source; injectable for deterministic tests.
+        sleep: Sleep function; injectable for deterministic tests.
+
+    Raises:
+        ExternalToolError: `nlm_invalid_argument` for non-positive timeouts,
+            negative pacing, or a non-positive chunk size.
+
+    Note:
+        Not thread-safe: mutation pacing shares one timestamp per client.
+        Subprocess calls always use argument lists with `shell=False`,
+        `NO_COLOR=1` for parseable text, and finite timeouts.
+    """
+
     def __init__(
         self,
         *,
@@ -70,6 +101,7 @@ class NlmClient:
         self._last_mutation_at: float | None = None
 
     def _cli(self) -> str:
+        """Return the configured executable or the one found on PATH."""
         cli = self._executable or shutil.which("nlm")
         if not cli:
             raise ExternalToolError(
@@ -87,6 +119,12 @@ class NlmClient:
         operation: str,
         timeout: float,
     ) -> subprocess.CompletedProcess[str]:
+        """Run one nlm command with a finite timeout and plain-text output.
+
+        Returns the completed process even on a nonzero exit because callers
+        classify failures from the combined output; timeout and launch errors
+        raise `ExternalToolError`.
+        """
         environment = dict(os.environ)
         environment["NO_COLOR"] = "1"
         try:
@@ -120,6 +158,21 @@ class NlmClient:
         notebook_id: str | None = None,
         allow_not_found: bool = False,
     ) -> None:
+        """Classify a failed nlm invocation into a typed layer error.
+
+        Args:
+            result: Completed process with nonzero exit code.
+            operation: Command label used in messages and error details.
+            notebook_id: Notebook ID for not-found reporting.
+            allow_not_found: Map not-found wording to `NotebookNotFoundError`;
+                only notebook-scoped calls enable it because other commands can
+                mention "not found" for unrelated reasons.
+
+        Note:
+            Matching reads output text because the CLI exposes no stable error
+            codes. Auth errors embed the manual `nlm login` instruction the
+            user must run in their own terminal.
+        """
         combined = (
             f"{result.stderr.strip()}\n{result.stdout.strip()}"
         ).strip()
@@ -164,6 +217,13 @@ class NlmClient:
 
     @staticmethod
     def _parse_json(text: str, operation: str) -> Any:
+        """Parse nlm JSON output, tolerating surrounding non-JSON noise.
+
+        If the whole output is not valid JSON, the outermost object or array
+        span is retried because the CLI can prepend or append banner text.
+        Raises `ExternalToolError` with `nlm_malformed_response` when parsing
+        still fails.
+        """
         stripped = text.strip()
         try:
             return json.loads(stripped)
@@ -196,6 +256,7 @@ class NlmClient:
         notebook_id: str | None = None,
         allow_not_found: bool = False,
     ) -> Any:
+        """Run an nlm command, raise on failure, and return parsed JSON."""
         result = self._run_process(
             arguments, operation=operation, timeout=timeout
         )
@@ -209,6 +270,11 @@ class NlmClient:
         return self._parse_json(result.stdout, operation)
 
     def _pace(self) -> None:
+        """Wait until the pacing interval has passed since the last mutation.
+
+        Called only before mutating commands (source add and sync), which the
+        CLI rate-limits.
+        """
         now = self._clock()
         if self._last_mutation_at is not None:
             elapsed = now - self._last_mutation_at
@@ -218,6 +284,11 @@ class NlmClient:
         self._last_mutation_at = self._clock()
 
     def check_auth(self) -> None:
+        """Verify NotebookLM credentials without starting a login flow.
+
+        Raises `AuthenticationError` with the manual `nlm login` instruction
+        when the check exits nonzero or reports an expired credential.
+        """
         result = self._run_process(
             [self._cli(), "login", "--check"],
             operation="authentication check",
@@ -254,6 +325,13 @@ class NlmClient:
         fallback_id: str | None = None,
         fallback_title: str = "",
     ) -> NotebookRef:
+        """Normalize an nlm notebook payload into a `NotebookRef`.
+
+        Accepts both nested (`{"notebook": {...}}`) and flat payload shapes
+        because list, get, and create responses differ. Fallback values cover
+        fields the response omits. `source_count` rejects bools explicitly
+        because bool is an int subclass.
+        """
         if not isinstance(payload, dict):
             raise ExternalToolError(
                 "nlm returned an invalid notebook object.",
@@ -293,6 +371,11 @@ class NlmClient:
         )
 
     def list_notebooks(self) -> list[NotebookRef]:
+        """List all notebooks in the active account.
+
+        Accepts a bare list or an object with a `notebooks` list; any other
+        shape raises `ExternalToolError` with `nlm_malformed_response`.
+        """
         payload = self._run_json(
             [self._cli(), "notebook", "list", "--json"],
             operation="notebook list",
@@ -318,6 +401,12 @@ class NlmClient:
         return [self._parse_notebook(entry) for entry in entries]
 
     def get_notebook(self, notebook_id: str) -> NotebookRef:
+        """Fetch one notebook by ID.
+
+        Raises:
+            ExternalToolError: `nlm_invalid_argument` for an empty ID.
+            NotebookNotFoundError: When NotebookLM reports the ID missing.
+        """
         if not isinstance(notebook_id, str) or not notebook_id.strip():
             raise ExternalToolError(
                 "notebook_id must be a non-empty string.",
@@ -339,6 +428,7 @@ class NlmClient:
         return self._parse_notebook(payload, fallback_id=notebook_id)
 
     def create_notebook(self, title: str) -> NotebookRef:
+        """Create a notebook with the given title and return its reference."""
         if not isinstance(title, str) or not title.strip():
             raise ExternalToolError(
                 "title must be a non-empty string.",
@@ -358,6 +448,12 @@ class NlmClient:
         return self._parse_notebook(payload, fallback_title=title)
 
     def list_drive_sources(self, notebook_id: str) -> list[NotebookSource]:
+        """List the notebook's Drive-backed sources.
+
+        Uses `--skip-freshness` because the wrapper forces sync explicitly by
+        ID and does not consume freshness values. The listing exposes titles
+        and types but no Drive file IDs, so titles become the matching key.
+        """
         if not isinstance(notebook_id, str) or not notebook_id.strip():
             raise ExternalToolError(
                 "notebook_id must be a non-empty string.",
@@ -435,6 +531,28 @@ class NlmClient:
         *,
         wait: bool = True,
     ) -> SourceAddOutcome:
+        """Register a Drive file as a notebook source.
+
+        Args:
+            notebook_id: Target notebook ID.
+            drive_file_id: Drive file to register.
+            source_type: `doc` for native Google Docs or `pdf` for PDF blobs.
+            wait: Wait for NotebookLM source processing with the configured
+                add timeout; processing can take minutes per source.
+
+        Returns:
+            The created source's ID, title, and type; the title may briefly be
+            `Untitled` while a slash-titled Doc settles.
+
+        Raises:
+            ExternalToolError: Invalid arguments, timeout, malformed response,
+                or CLI failure.
+
+        Note:
+            Pacing is applied before this mutation. An ambiguous failure is
+            not replayed here; the synchronizer reads back source titles first
+            because adding the same Drive file twice creates a duplicate.
+        """
         if not isinstance(notebook_id, str) or not notebook_id.strip():
             raise ExternalToolError(
                 "notebook_id must be a non-empty string.",
@@ -507,6 +625,26 @@ class NlmClient:
         notebook_id: str,
         source_ids: Sequence[str],
     ) -> SyncReport:
+        """Force-sync an explicit list of notebook source IDs.
+
+        Args:
+            notebook_id: Target notebook ID.
+            source_ids: Source IDs to sync; an empty sequence returns a
+                zero-count report without invoking the CLI.
+
+        Returns:
+            Requested and reported counts plus concatenated CLI output.
+
+        Raises:
+            ExternalToolError: Invalid arguments, CLI failure, or output
+                without a parseable `Synced <N> source(s)` count.
+
+        Note:
+            Explicit IDs are required because `nlm source sync` without IDs
+            selects only stale sources. A zero exit code is not treated as
+            success proof: an unknown ID exits 0 while reporting `Synced 0`.
+            IDs are split into chunks of the configured size.
+        """
         if not isinstance(notebook_id, str) or not notebook_id.strip():
             raise ExternalToolError(
                 "notebook_id must be a non-empty string.",

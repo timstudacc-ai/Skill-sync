@@ -1,3 +1,5 @@
+"""Register a documentation notebook and sync project memory into it."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,6 +17,13 @@ PDF_MIME_TYPE = "application/pdf"
 
 
 class InsertOperation:
+    """Add a documentation notebook to the mapping and sync existing sources.
+
+    Insert never creates Drive files and never syncs the project notebook or
+    other documentation notebooks. Repeating it with the same notebook ID is
+    idempotent: the mapping stays unchanged and sources are synced again.
+    """
+
     def __init__(self, context: OperationContext) -> None:
         self._context = context
 
@@ -24,6 +33,33 @@ class InsertOperation:
         project_name: str,
         notebook_id: str,
     ) -> OperationReport:
+        """Register the target notebook and synchronize project memory into it.
+
+        Args:
+            local_path: Project memory root containing the topic folders.
+            project_name: Project folder name to locate in Drive.
+            notebook_id: Existing documentation notebook ID to register; must
+                not be the mapped project notebook.
+
+        Returns:
+            Completed report; `changed` reflects mapping, source additions,
+            or recorded errors.
+
+        Raises:
+            UsageError: Empty or invalid notebook ID.
+            RemoteStateError: `layer_missing`, mapping errors, missing target
+                notebook, target equal to the project notebook, or duplicate
+                remote entries.
+            AuthenticationError: Missing or expired credentials.
+
+        The target is verified to exist and rejected if it is the project
+        notebook before the mapping is rewritten, so a typo never persists an
+        unusable ID. The mapping is rewritten in place with the same file ID
+        only when the ID is new. Supported local files missing from Drive or
+        with a conflicting MIME type are item errors while sync continues with
+        the files that are present. `changed` is true only when the mapping
+        changed, errors were recorded, or sources were added.
+        """
         if not isinstance(notebook_id, str) or not notebook_id.strip():
             raise UsageError(
                 "notebook ID must be a non-empty string.",

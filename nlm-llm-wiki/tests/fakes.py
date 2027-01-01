@@ -1,3 +1,10 @@
+"""In-memory Drive and NotebookLM doubles for offline wrapper tests.
+
+The switches on each fake reproduce the observed CLI quirks the wrapper
+compensates for, such as slash-titled Docs briefly reporting `Untitled` and
+ambiguous source adds that may or may not have created a source.
+"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -20,6 +27,12 @@ JSON_MIME = "application/json"
 
 
 class FakeDrive:
+    """In-memory Drive tree with the DriveOperations surface used by the wrapper.
+
+    `fail_create_titles` injects a creation failure, and trashing requires
+    explicit `confirm=True` so tests catch any unconfirmed delete path.
+    """
+
     def __init__(self) -> None:
         self.children: dict[str, list[str]] = {}
         self.files: dict[str, DriveFile] = {}
@@ -179,6 +192,13 @@ class FakeDrive:
 
 
 class FakeNlm:
+    """In-memory NotebookLM client with switches for observed CLI quirks.
+
+    `untitled_titles` makes a source list once as `Untitled` before settling,
+    `fail_add_once_for_titles` simulates an ambiguous add failure, and
+    `fail_sync_shortfall` reports zero synced sources for a requested sync.
+    """
+
     def __init__(self, drive: FakeDrive | None = None) -> None:
         self.notebooks: dict[str, NotebookRef] = {}
         self.sources: dict[str, list[NotebookSource]] = {}
